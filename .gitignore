@@ -1,0 +1,45 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+*.iml
+
+# Secrets & local data (NEVER commit live PocketBase data or credentials)
+.env
+.env.local
+.env.*.local
+backend/pb_data/
+pb_data/
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+google-services.json
+
+# Node / Web
+node_modules/
+web/node_modules/
+web/dist/
+web/dev-dist/
+dist/
+*.tsbuildinfo
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+dist-android/
+
+# iOS / Xcode
+ios/*.xcodeproj/
+ios/DerivedData/
+ios/ipa-stage/
+ios/.build/
+dist-ios/
+
+# Logs
+*.log
+npm-debug.log*

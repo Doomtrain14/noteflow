@@ -1,0 +1,17 @@
+name: Full Release Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  backend:
+    uses: ./.github/workflows/backend.yml
+  web:
+    uses: ./.github/workflows/web.yml
+  android:
+    uses: ./.github/workflows/android.yml
+  ios:
+    uses: ./.github/workflows/ios.yml

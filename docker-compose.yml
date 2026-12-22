@@ -1,0 +1,50 @@
+name: noteflow
+
+services:
+  pocketbase:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.pocketbase
+    container_name: noteflow-pb
+    restart: unless-stopped
+    volumes:
+      - ./pb_data:/pb/pb_data
+    environment:
+      - PB_ADMIN_EMAIL=${PB_ADMIN_EMAIL:-}
+      - PB_ADMIN_PASSWORD=${PB_ADMIN_PASSWORD:-}
+    networks:
+      - noteflow_net
+
+  init:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.init
+    environment:
+      - PB_URL=http://pocketbase:8090
+      - PB_ADMIN_EMAIL=${PB_ADMIN_EMAIL:-}
+      - PB_ADMIN_PASSWORD=${PB_ADMIN_PASSWORD:-}
+    depends_on:
+      pocketbase:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - noteflow_net
+
+  app:
+    build:
+      context: .
+      dockerfile: ./backend/Dockerfile.web
+      args:
+        VITE_PB_URL: /
+    container_name: noteflow-app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3010:80"
+    depends_on:
+      - pocketbase
+    networks:
+      - noteflow_net
+
+networks:
+  noteflow_net:
+    driver: bridge

@@ -1,0 +1,81 @@
+package com.noteflow.app.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeChild
+
+val LocalShellHaze = staticCompositionLocalOf<HazeState?> { null }
+
+/**
+ * Sanka frosted glass material: 30dp backdrop blur (Android 12+), vibrancy saturation lift,
+ * subtle lens sheen, and specular rim gradient.
+ */
+fun glassStyle(darkTheme: Boolean): HazeStyle {
+    val vibrancy = HazeTint(Color(0xFFFF3B30).copy(alpha = if (darkTheme) 0.22f else 0.11f), BlendMode.Saturation)
+    return if (darkTheme) {
+        HazeStyle(
+            backgroundColor = Color(0xFF1C1F25),
+            tints = listOf(vibrancy, HazeTint(Color(0xFF16191E).copy(alpha = 0.42f))),
+            blurRadius = 30.dp,
+            noiseFactor = 0f,
+            fallbackTint = HazeTint(Color(0xFF21252B).copy(alpha = 0.95f))
+        )
+    } else {
+        HazeStyle(
+            backgroundColor = Color.White,
+            tints = listOf(vibrancy, HazeTint(Color.White.copy(alpha = 0.40f))),
+            blurRadius = 30.dp,
+            noiseFactor = 0f,
+            fallbackTint = HazeTint(Color.White.copy(alpha = 0.94f))
+        )
+    }
+}
+
+fun glassEdge(darkTheme: Boolean): Brush = if (darkTheme) {
+    Brush.linearGradient(
+        0f to Color.White.copy(alpha = 0.34f),
+        0.45f to Color.White.copy(alpha = 0.08f),
+        1f to Color.White.copy(alpha = 0.20f)
+    )
+} else {
+    Brush.linearGradient(
+        0f to Color.White,
+        0.5f to Color.White.copy(alpha = 0.55f),
+        1f to Color(0xFF0F131A).copy(alpha = 0.10f)
+    )
+}
+
+private fun glassSheen(darkTheme: Boolean): Brush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = if (darkTheme) 0.08f else 0.26f),
+    0.55f to Color.Transparent
+)
+
+fun glassFallbackColor(darkTheme: Boolean): Color =
+    if (darkTheme) Color(0xFF21252B).copy(alpha = 0.95f) else Color.White.copy(alpha = 0.97f)
+
+@Composable
+fun Modifier.noteflowGlass(state: HazeState?, shape: Shape, darkTheme: Boolean): Modifier {
+    val base = this.clip(shape)
+    val filled = if (state != null) {
+        base.hazeChild(state, glassStyle(darkTheme))
+    } else {
+        base.background(glassFallbackColor(darkTheme))
+    }
+    val sheen = glassSheen(darkTheme)
+    return filled
+        .drawBehind { drawRect(sheen) }
+        .border(if (darkTheme) 1.dp else 1.2.dp, glassEdge(darkTheme), shape)
+}

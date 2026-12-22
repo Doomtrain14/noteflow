@@ -1,0 +1,105 @@
+[
+  {
+    "name": "sections",
+    "type": "base",
+    "fields": [
+      {
+        "name": "user",
+        "type": "relation",
+        "required": true,
+        "collectionId": "_pb_users_auth_",
+        "cascadeDelete": true,
+        "maxSelect": 1
+      },
+      {
+        "name": "name",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "listRule": "@request.auth.id = user",
+    "viewRule": "@request.auth.id = user",
+    "createRule": "@request.auth.id != \"\"",
+    "updateRule": "@request.auth.id = user",
+    "deleteRule": "@request.auth.id = user"
+  },
+  {
+    "name": "notes",
+    "type": "base",
+    "fields": [
+      {
+        "name": "user",
+        "type": "relation",
+        "required": true,
+        "collectionId": "_pb_users_auth_",
+        "cascadeDelete": true,
+        "maxSelect": 1
+      },
+      { "name": "title", "type": "text", "required": false },
+      { "name": "blocks", "type": "json", "required": false, "maxSize": 5000000 },
+      { "name": "tags", "type": "json", "required": false, "maxSize": 10000 },
+      { "name": "color", "type": "text", "required": false, "max": 20 },
+      { "name": "is_pinned", "type": "bool", "required": false },
+      { "name": "locked", "type": "bool", "required": false },
+      { "name": "section", "type": "relation", "required": false, "cascadeDelete": false, "maxSelect": 1 },
+      { "name": "deleted_at", "type": "date", "required": false },
+      { "name": "share_token", "type": "text", "required": false },
+      { "name": "share_can_edit", "type": "bool", "required": false }
+    ],
+    "listRule": "@request.auth.id = user || (share_token != \"\" && share_token != null)",
+    "viewRule": "@request.auth.id = user || (share_token != \"\" && share_token != null)",
+    "createRule": "@request.auth.id != \"\"",
+    "updateRule": "@request.auth.id = user || (share_can_edit = true && share_token != \"\" && @request.body.share_token = share_token)",
+    "deleteRule": "@request.auth.id = user"
+  },
+  {
+    "name": "note_photos",
+    "type": "base",
+    "fields": [
+      {
+        "name": "user",
+        "type": "relation",
+        "required": true,
+        "collectionId": "_pb_users_auth_",
+        "cascadeDelete": true,
+        "maxSelect": 1
+      },
+      {
+        "name": "image",
+        "type": "file",
+        "required": false,
+        "maxSelect": 1,
+        "maxSize": 8388608,
+        "mimeTypes": ["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"]
+      }
+    ],
+    "listRule": "@request.auth.id = user",
+    "viewRule": "@request.auth.id = user",
+    "createRule": "@request.auth.id != \"\"",
+    "updateRule": "@request.auth.id = user",
+    "deleteRule": "@request.auth.id = user"
+  },
+  {
+    "name": "note_attachments",
+    "type": "base",
+    "fields": [
+      {
+        "name": "user",
+        "type": "relation",
+        "required": true,
+        "collectionId": "_pb_users_auth_",
+        "cascadeDelete": true,
+        "maxSelect": 1
+      },
+      { "name": "file", "type": "file", "required": false, "maxSelect": 1, "maxSize": 26214400 },
+      { "name": "filename", "type": "text", "required": false, "max": 255 },
+      { "name": "mime_type", "type": "text", "required": false, "max": 120 },
+      { "name": "size", "type": "number", "required": false }
+    ],
+    "listRule": "@request.auth.id = user",
+    "viewRule": "@request.auth.id = user",
+    "createRule": "@request.auth.id != \"\"",
+    "updateRule": "@request.auth.id = user",
+    "deleteRule": "@request.auth.id = user"
+  }
+]

@@ -1,0 +1,44 @@
+name: Web SPA Build & Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "assets/**"
+      - "VERSION"
+      - ".github/workflows/web.yml"
+  pull_request:
+    paths:
+      - "web/**"
+      - "VERSION"
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  build-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+      - name: Run Vitest unit tests
+        working-directory: web
+        run: npm test
+      - name: Build production PWA bundle
+        working-directory: web
+        env:
+          VITE_PB_URL: /
+        run: npm run build
+      - name: Upload Web dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: noteflow-web-dist
+          path: web/dist
+          retention-days: 30
