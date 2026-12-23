@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// Renders every platform icon from assets/icon/noteflow-mark.svg (+ -mono and -on-blue variants).
-// The mark has no background tile: icons are transparent wherever the platform allows it, and only
-// platforms that require an opaque icon (iOS light icon, apple-touch, PWA maskable) get the NoteFlow blue tile.
+// Renders every platform icon from assets/icon/noteflow-sunset.svg.
 // Usage (repo root): npm install && npm run icons
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,22 +7,41 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const inner = file => {
-  const svg = fs.readFileSync(path.join(root, 'assets/icon', file), 'utf8');
-  return svg.replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
-};
-const mark = inner('noteflow-mark.svg');
-const mono = inner('noteflow-mark-mono.svg');
-const onBlue = inner('noteflow-mark-on-blue.svg');
+const sourceSvg = fs.readFileSync(path.join(root, 'assets/icon/noteflow-sunset.svg'), 'utf8');
 
-const BLUE_TILE = 'url(#nfTile)';
-const tileDefs = `<defs><linearGradient id="nfTile" x1=".15" y1="0" x2=".85" y2="1"><stop stop-color="#4D90FF"/><stop offset="1" stop-color="#2563EB"/></linearGradient></defs>`;
+// Extract the background gradient stops and the italic nib-N glyph directly from noteflow-sunset.svg
+// so every platform variant stays locked to the exact source geometry and colours.
+const bgGradient = `<linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="512" y2="512">
+      <stop offset="0" stop-color="#FBBF24"/>
+      <stop offset="1" stop-color="#F97316"/>
+    </linearGradient>`;
+const cutMaskMatch = sourceSvg.match(/<mask id="cut">[\s\S]*?<\/mask>/);
+const glyphMatch = sourceSvg.match(/<g transform="translate\(60 0\) skewX\(-12\)">[\s\S]*?<\/g>\s*<\/g>/);
+if (!cutMaskMatch || !glyphMatch) {
+  throw new Error('Could not parse mask/glyph from assets/icon/noteflow-sunset.svg');
+}
+const cutMask = cutMaskMatch[0];
+const whiteGlyph = glyphMatch[0];
 
-/** Wraps the mark in a 64×64 canvas: optional background, mark scaled about the centre. */
-function compose({ art = mark, background = null, scale = 1, fill = null } = {}) {
-  const bg = background ? `<rect width="64" height="64" fill="${background}"/>` : '';
-  const tinted = fill ? `<g fill="${fill}" stroke="${fill}">${art.replace(/(fill|stroke)="white"/g, '')}</g>` : art;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024">${tileDefs}${bg}<g transform="translate(32 32) scale(${scale}) translate(-32 -32)">${tinted}</g></svg>`;
+/** Builds a 512×512 SVG combining optional sunset background and optional tinted/scaled nib-N glyph. */
+function compose({ background = null, radius = 0, glyph = true, glyphFill = '#FFFFFF', scale = 1 } = {}) {
+  const bgRect = background ? `<rect width="512" height="512" rx="${radius}" fill="${background}"/>` : '';
+  const coloredGlyph = glyph
+    ? whiteGlyph.replaceAll('#FFFFFF', glyphFill)
+    : '';
+  const glyphLayer = glyph
+    ? (scale === 1
+        ? coloredGlyph
+        : `<g transform="translate(256 256) scale(${scale}) translate(-256 -256)">${coloredGlyph}</g>`)
+    : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <defs>
+    ${bgGradient}
+    ${cutMask}
+  </defs>
+  ${bgRect}
+  ${glyphLayer}
+</svg>`;
 }
 
 function out(rel) {
@@ -40,25 +57,40 @@ async function writePng(svg, size, rel, { flatten = null } = {}) {
   console.log(`✓ ${rel} (${size}px)`);
 }
 
-const bare = compose();
-const blueSquare = compose({ art: onBlue, background: BLUE_TILE });
+const roundedTile = sourceSvg;
+const fullBleed = compose({ background: 'url(#bg)', radius: 0, glyph: true, glyphFill: '#FFFFFF', scale: 1 });
+const backgroundOnly = compose({ background: 'url(#bg)', radius: 0, glyph: false });
 
-fs.writeFileSync(out('assets/icon/noteflow-icon.svg'), bare);
-fs.writeFileSync(out('web/public/noteflow-icon.svg'), bare);
+fs.writeFileSync(out('assets/icon/noteflow-icon.svg'), roundedTile);
+fs.writeFileSync(out('web/public/noteflow-icon.svg'), roundedTile);
 console.log('✓ assets/icon/noteflow-icon.svg + web/public/noteflow-icon.svg');
 
-// Web / PWA (transparent; the maskable and apple-touch icons must be opaque, so they use the blue tile)
-await writePng(compose({ scale: 1.15 }), 32, 'web/public/icons/favicon-32.png');
-await writePng(compose({ scale: 1.1 }), 192, 'web/public/icons/icon-192.png');
-await writePng(compose({ scale: 1.1 }), 512, 'web/public/icons/icon-512.png');
-await writePng(compose({ art: onBlue, background: BLUE_TILE, scale: 0.8 }), 512, 'web/public/icons/maskable-512.png', { flatten: '#2563EB' });
-await writePng(blueSquare, 180, 'web/public/icons/apple-touch-icon.png', { flatten: '#2563EB' });
+// Web / PWA
+await writePng(roundedTile, 32, 'web/public/icons/favicon-32.png');
+await writePng(roundedTile, 192, 'web/public/icons/icon-192.png');
+await writePng(roundedTile, 512, 'web/public/icons/icon-512.png');
+await writePng(
+  compose({ background: 'url(#bg)', radius: 0, glyph: true, glyphFill: '#FFFFFF', scale: 0.78 }),
+  512,
+  'web/public/icons/maskable-512.png',
+  { flatten: '#F97316' }
+);
+await writePng(fullBleed, 180, 'web/public/icons/apple-touch-icon.png', { flatten: '#F97316' });
 
-// iOS: light must be opaque (blue tile), dark is transparent so iOS supplies its dark backdrop, tinted is grayscale on black
+// iOS: light (opaque full-bleed sunset), dark (sunset-gradient glyph on transparent so iOS adds dark glass), tinted (monochrome on black)
 const iosIcons = 'ios/NoteFlow/Resources/Assets.xcassets/AppIcon.appiconset';
-await writePng(blueSquare, 1024, `${iosIcons}/AppIcon.png`, { flatten: '#2563EB' });
-await writePng(bare, 1024, `${iosIcons}/AppIcon-Dark.png`);
-await writePng(compose({ art: mono, fill: '#EDEDED' }), 1024, `${iosIcons}/AppIcon-Tinted.png`, { flatten: '#000000' });
+await writePng(fullBleed, 1024, `${iosIcons}/AppIcon.png`, { flatten: '#F97316' });
+await writePng(
+  compose({ background: null, glyph: true, glyphFill: 'url(#bg)', scale: 0.92 }),
+  1024,
+  `${iosIcons}/AppIcon-Dark.png`
+);
+await writePng(
+  compose({ background: null, glyph: true, glyphFill: '#EDEDED', scale: 0.92 }),
+  1024,
+  `${iosIcons}/AppIcon-Tinted.png`,
+  { flatten: '#000000' }
+);
 fs.writeFileSync(
   out(`${iosIcons}/Contents.json`),
   JSON.stringify(
@@ -76,21 +108,19 @@ fs.writeFileSync(
 );
 const legacyIos = path.join(root, iosIcons, 'AppIcon-1024.png');
 if (fs.existsSync(legacyIos)) fs.rmSync(legacyIos);
-await writePng(bare, 512, 'ios/NoteFlow/Resources/Assets.xcassets/AppLogo.imageset/AppLogo.png');
+await writePng(roundedTile, 512, 'ios/NoteFlow/Resources/Assets.xcassets/AppLogo.imageset/AppLogo.png');
 
-// Android adaptive launcher icon: transparent background layer (no white plate), the mark sized to fill the
-// 72dp visible area while staying inside the 66dp safe circle, plus a themed monochrome layer.
+// Android adaptive launcher icon: full-bleed sunset background layer + white nib-N foreground inside the 66dp safe circle + themed monochrome layer.
 const densities = { mdpi: 108, hdpi: 162, xhdpi: 216, xxhdpi: 324, xxxhdpi: 432 };
 for (const [density, size] of Object.entries(densities)) {
   const dir = `android/app/src/main/res/mipmap-${density}`;
-  const legacyBackground = path.join(root, dir, 'ic_launcher_background.png');
-  if (fs.existsSync(legacyBackground)) fs.rmSync(legacyBackground);
-  await writePng(compose({ scale: 0.76 }), size, `${dir}/ic_launcher_foreground.png`);
-  await writePng(compose({ art: mono, scale: 0.76 }), size, `${dir}/ic_launcher_monochrome.png`);
+  await writePng(backgroundOnly, size, `${dir}/ic_launcher_background.png`, { flatten: '#F97316' });
+  await writePng(compose({ background: null, glyph: true, glyphFill: '#FFFFFF', scale: 0.54 }), size, `${dir}/ic_launcher_foreground.png`);
+  await writePng(compose({ background: null, glyph: true, glyphFill: '#FFFFFF', scale: 0.54 }), size, `${dir}/ic_launcher_monochrome.png`);
 }
 const adaptive = `<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@android:color/transparent" />
+    <background android:drawable="@mipmap/ic_launcher_background" />
     <foreground android:drawable="@mipmap/ic_launcher_foreground" />
     <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
 </adaptive-icon>
@@ -98,6 +128,6 @@ const adaptive = `<?xml version="1.0" encoding="utf-8"?>
 for (const name of ['ic_launcher', 'ic_launcher_round']) {
   fs.writeFileSync(out(`android/app/src/main/res/mipmap-anydpi-v26/${name}.xml`), adaptive);
 }
-await writePng(bare, 512, 'android/app/src/main/res/drawable-nodpi/noteflow_logo.png');
+await writePng(roundedTile, 512, 'android/app/src/main/res/drawable-nodpi/noteflow_logo.png');
 
 console.log('\nAll NoteFlow icons generated.');

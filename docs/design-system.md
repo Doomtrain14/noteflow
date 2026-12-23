@@ -99,9 +99,20 @@ NoteFlow uses the same control language as Sanka: flat, solid, quiet.
 - Animated background: slow aurora blobs (accent blue, teal, coral) and drifting note-card silhouettes; the logo floats gently. Static when Reduce Motion / `prefers-reduced-motion` is on.
 
 ## 8. App Icon
-A flat mark in the Sanka/Piks family: a blue note page with a coral folded corner and three white text lines on white. Sources: `assets/icon/noteflow-mark.svg` (colour) and `assets/icon/noteflow-mark-mono.svg` (silhouette). Run `npm install` once at the repo root, then `npm run icons` to regenerate every asset: web favicon/PWA icons and `noteflow-icon.svg`, iOS `AppIcon` (light, dark, tinted) + `AppLogo`, Android adaptive `mipmap-*` foreground/background/monochrome (themed icons) + `noteflow_logo`.
+A warm amber-to-orange sunset gradient (`#FBBF24` → `#F97316`) rounded tile (`rx="112"` on `512×512`) holding an italic slanted wavy **N** that ends in a fountain-pen nib with a crisp cut-out slit, breather hole, and collar gap.
 
-## 9. Effortless Note-Taking UX
+Source: `assets/icon/noteflow-sunset.svg`. Run `npm install` once at the repo root, then `npm run icons` to regenerate every asset: web favicon/PWA icons and `noteflow-icon.svg`, iOS `AppIcon` (light full-bleed sunset, dark sunset-gradient glyph on transparent, tinted monochrome) + `AppLogo`, Android adaptive `mipmap-*` sunset background + white nib-N foreground + monochrome (themed icons) + `noteflow_logo`.
+
+## 9. Motion
+One shared vocabulary on every platform: `quick` 150 ms ease-out (colour/opacity), `standard` 220–260 ms (enter/exit), springs `snappy` (response 0.28 / damping 0.82) and `bouncy` (0.38 / 0.64). Everything falls back to the end state when Reduce Motion / `prefers-reduced-motion` / Android "Remove animations" is on.
+- **Card reveal** (ported from Piks' photo grid "bubble-grow"): cards grow from 0.62 → 1 with the bouncy spring while fading in over 220 ms, staggered 24 ms per card for the first 15. Items revealed during a fling use a fast variant (0.86 → 1, 120 ms fade). It plays on first load, tab switches, and layout/grouping/sort/filter/search changes, but not on sync refreshes or when returning from the editor. Deleted cards shrink to 0.42 and fade out, then the list closes the gap.
+- **Tabs & navigation**: incoming tab content slides 24 pt from the direction of the tapped tab and fades in; the editor pushes/pops with a slide + fade (native push on iOS); the two-pane editor cross-fades.
+- **Controls**: press feedback (scale 0.96–0.97 + dim) on buttons, chips, cards and tab items; checklist checkboxes pop and the text strikes through; menus scale from their anchor, dialogs scale 0.94 → 1 over a fading scrim, sheets and banners slide in.
+
+## 10. Photo viewer
+Tapping a photo in a note opens a full-screen viewer (ported from Piks' lightbox) with every photo in the note, in order. You can swipe between photos, pinch to zoom 1–4×, double-tap to toggle 2.5×, single-tap to hide the chrome, and swipe down to dismiss; the backdrop fades and the photo shrinks to 0.86 as you drag. The top bar has a glass close button and a `2 / 4` counter, and captions sit above the **film strip**. The film strip is a frosted `#14161B` capsule (radius 14) of thumbnails; the active tile grows from 38×40 to 50×44 with an accent border and stays centred. With a single photo there is no counter or film strip.
+
+## 11. Effortless Note-Taking UX
 - **Quick-add**: the [+] in the notes header (phones) or the rail (tablet/desktop), plus `Ctrl/Cmd+N` on web. It creates and opens a fresh note immediately.
 - **Autosave & sync status**: a subtle header chip (`Saved`, `Saving…`, `Offline · N`) — no Save button. Offline mode only follows real connectivity loss and recovers automatically.
 - **Block & Markdown quick-format bar**: one scrollable row while typing: `Heading`, `Bold`, `Italic`, `Quote`, `Checklist`, `Bullet`, `Code`, `Photo`, `File`.
