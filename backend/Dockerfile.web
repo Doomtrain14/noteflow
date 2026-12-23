@@ -10,8 +10,9 @@ COPY web/ ./
 COPY assets/fonts/outfit_variable.ttf ./public/fonts/outfit_variable.ttf
 COPY assets/icon/noteflow-icon.svg ./public/noteflow-icon.svg
 
-ARG VITE_PB_URL=/
-ENV VITE_PB_URL=${VITE_PB_URL}
+# The web app served by a NoteFlow server talks to that same server as "NoteFlow Cloud".
+ARG VITE_CLOUD_URL=/
+ENV VITE_CLOUD_URL=${VITE_CLOUD_URL}
 
 RUN npm run build
 

@@ -35,7 +35,7 @@ services:
       context: .
       dockerfile: ./backend/Dockerfile.web
       args:
-        VITE_PB_URL: /
+        VITE_CLOUD_URL: /
     container_name: noteflow-app
     restart: unless-stopped
     ports:
