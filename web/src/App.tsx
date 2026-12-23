@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { RevealScope, animateExit } from './components/BubbleReveal';
+import { ConfirmDialog } from './components/ConfirmDialog';
 import { DropdownMenu } from './components/Controls';
 import { DesktopNavRail, FloatingNavBar, NAV_ITEMS } from './components/FloatingNavBar';
 import { Collapsible } from './components/Collapsible';
@@ -105,6 +106,38 @@ function tabIndex(tab: NoteFlowTab): number {
   return NAV_ITEMS.findIndex(item => item.id === tab);
 }
 
+function isEditableElement(el: Element | null): el is HTMLElement {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName === 'INPUT') {
+    const type = (el as HTMLInputElement).type.toLowerCase();
+    return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'range', 'color'].includes(type);
+  }
+  return el.isContentEditable;
+}
+
+function useAutoHideKeyboard() {
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const active = document.activeElement;
+      if (!isEditableElement(active)) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
+      if (
+        target.closest(
+          'input, textarea, select, label, [contenteditable="true"], [contenteditable=""], [data-keep-keyboard="true"]'
+        )
+      ) {
+        return;
+      }
+      active.blur();
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, []);
+}
+
 function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
   const { user, pinCodeLength, pinUnlocked, unlockWithPin, setPinCode } = useAuth();
   const {
@@ -146,7 +179,14 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
   const [mobileEditing, setMobileEditing] = useState(false);
   const [editorLeaving, setEditorLeaving] = useState(false);
   const [pinModal, setPinModal] = useState<{ mode: 'unlock' | 'setup'; afterSuccess?: () => void } | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const editorPaneRef = useRef<HTMLElement>(null);
   const listWrapRef = useRef<HTMLDivElement>(null);
@@ -250,10 +290,13 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
     el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: NfMotion.easeOut });
   }, [activeTab]);
 
-  // Folder / tag filter changes swap the Notes title in place.
+  // Folder / tag / Trash filter changes swap the Notes title in place.
   useLayoutEffect(() => {
     const prev = titleSeen.current;
-    const next = { tab: activeTab, filter: `${activeSectionId ?? ''}|${activeTag ?? ''}` };
+    const next = {
+      tab: activeTab,
+      filter: `${quickFilter === 'trash' ? 'trash' : ''}|${activeSectionId ?? ''}|${activeTag ?? ''}`,
+    };
     titleSeen.current = next;
     const el = titleRef.current;
     if (!prev || prev.tab !== next.tab || prev.filter === next.filter || !el || prefersReducedMotion()) return;
@@ -264,7 +307,7 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
       ],
       { duration: NfMotion.standardMs, easing: NfMotion.easeOut }
     );
-  }, [activeTab, activeSectionId, activeTag]);
+  }, [activeTab, quickFilter, activeSectionId, activeTag]);
 
   // Layout / grouping switches cross-fade the list container while the cards replay their reveal.
   useLayoutEffect(() => {
@@ -314,8 +357,15 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
 
   if (!user) return null;
 
+  function blurSearchIfFocused() {
+    if (searchInputRef.current && document.activeElement === searchInputRef.current) {
+      searchInputRef.current.blur();
+    }
+  }
+
   function switchTab(next: NoteFlowTab) {
     if (next === activeTab) return;
+    blurSearchIfFocused();
     const el = mainRef.current;
     if (el && !prefersReducedMotion()) {
       fadeOutSnapshot(el, NfMotion.tabOutMs);
@@ -364,6 +414,7 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
   // Scrolling into the list (≥ 40px) collapses the header to [+] · search · sort and minimizes the
   // phone tab bar; scrolling back ≥ 40px or reaching the top restores both.
   function handleListScroll(e: React.UIEvent<HTMLDivElement>) {
+    blurSearchIfFocused();
     const el = e.currentTarget;
     const top = el.scrollTop;
     const delta = top - lastScrollTop.current;
@@ -406,7 +457,7 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
   ];
 
   const tabTitle: Record<NoteFlowTab, string> = {
-    notes: activeSection ? activeSection.name : activeTag ? `#${activeTag}` : 'Notes',
+    notes: quickFilter === 'trash' ? 'Trash' : activeSection ? activeSection.name : activeTag ? `#${activeTag}` : 'Notes',
     folders: 'Folders',
     tags: 'Tags',
     locked: 'Locked Vault',
@@ -509,6 +560,7 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
               <div className="nf-search relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
                 <input
+                  ref={searchInputRef}
                   type="text"
                   inputMode="search"
                   aria-label="Search notes"
@@ -552,10 +604,11 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
 
             <Collapsible open={!collapsed} slide>
               <div className="nf-no-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 pt-3">
-                {(activeSection || activeTag) && (
+                {(activeSection || activeTag) && quickFilter !== 'trash' && (
                   <button
                     type="button"
                     onClick={() => {
+                      blurSearchIfFocused();
                       setActiveSectionId(null);
                       setActiveTag(null);
                     }}
@@ -571,7 +624,10 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
                     <button
                       key={id}
                       type="button"
-                      onClick={() => setQuickFilter(id)}
+                      onClick={() => {
+                        blurSearchIfFocused();
+                        setQuickFilter(id);
+                      }}
                       aria-pressed={active}
                       data-selected={active}
                       className="nf-filter-chip"
@@ -588,7 +644,14 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
           <header className="shrink-0 px-4 pb-3 pt-[max(16px,env(safe-area-inset-top))]">{titleBlock}</header>
         )}
 
-        <div ref={scrollRef} data-nf-scroll onScroll={handleListScroll} className="flex-1 overflow-y-auto px-4 pb-32 pt-1 md:pb-6">
+        <div
+          ref={scrollRef}
+          data-nf-scroll
+          onScroll={handleListScroll}
+          onTouchMove={blurSearchIfFocused}
+          onWheel={blurSearchIfFocused}
+          className="flex-1 overflow-y-auto px-4 pb-32 pt-1 md:pb-6"
+        >
           <RevealScope revealKey={revealKey}>
             <div key={activeTab}>
               {isNotes && (
@@ -598,7 +661,19 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
                       <span className="text-muted">Trash empties automatically after 30 days.</span>
                       <button
                         type="button"
-                        onClick={() => void animateExit(trashedNotes.map(n => `note:${n.id}`)).then(() => emptyTrash())}
+                        onClick={() => {
+                          const count = trashedNotes.length;
+                          const ids = trashedNotes.map(n => `note:${n.id}`);
+                          setPendingConfirm({
+                            title: 'Empty Trash?',
+                            message: `Permanently delete all ${count} ${count === 1 ? 'note' : 'notes'} in Trash? This can't be undone.`,
+                            confirmLabel: 'Empty Trash',
+                            onConfirm: () => {
+                              setPendingConfirm(null);
+                              void animateExit(ids).then(() => emptyTrash());
+                            },
+                          });
+                        }}
                         className="font-semibold hover:underline"
                         style={{ color: 'var(--danger)' }}
                       >
@@ -651,7 +726,19 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
                         }}
                         placementAnimations={searchQuery.trim() === revealSearch}
                         onRestore={id => void animateExit([`note:${id}`]).then(() => restoreNote(id))}
-                        onPermanentDelete={id => void animateExit([`note:${id}`]).then(() => permanentlyDeleteNote(id))}
+                        onPermanentDelete={id => {
+                          const target = trashedNotes.find(n => n.id === id);
+                          const label = target?.title.trim() || 'Untitled';
+                          setPendingConfirm({
+                            title: 'Delete note forever?',
+                            message: `"${label}" will be permanently deleted. This can't be undone.`,
+                            confirmLabel: 'Delete forever',
+                            onConfirm: () => {
+                              setPendingConfirm(null);
+                              void animateExit([`note:${id}`]).then(() => permanentlyDeleteNote(id));
+                            },
+                          });
+                        }}
                       />
                     </div>
                   )}
@@ -755,6 +842,16 @@ function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
           onClose={() => setPinModal(null)}
         />
       )}
+
+      {pendingConfirm && (
+        <ConfirmDialog
+          title={pendingConfirm.title}
+          message={pendingConfirm.message}
+          confirmLabel={pendingConfirm.confirmLabel}
+          onConfirm={pendingConfirm.onConfirm}
+          onCancel={() => setPendingConfirm(null)}
+        />
+      )}
     </div>
   );
 }
@@ -797,6 +894,7 @@ function SessionRoot() {
 }
 
 export function App() {
+  useAutoHideKeyboard();
   const shareMatch = typeof window !== 'undefined' ? window.location.pathname.match(/^\/share\/([^/]+)\/?$/) : null;
 
   return (

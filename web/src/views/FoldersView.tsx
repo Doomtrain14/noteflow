@@ -1,7 +1,9 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Check, ChevronRight, Folder, FolderPlus, Inbox, Pencil, Trash2, X } from 'lucide-react';
 import { Reveal, animateExit, useFlip, useRevealKey } from '../components/BubbleReveal';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useNotes } from '../context/NotesContext';
+import type { Section } from '../types';
 
 interface FoldersViewProps {
   onOpenFolder: (sectionId: string | null) => void;
@@ -12,6 +14,7 @@ export function FoldersView({ onOpenFolder }: FoldersViewProps) {
   const [newName, setNewName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<Section | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   useFlip(listRef, sections.map(s => s.id).join(','), useRevealKey());
 
@@ -123,8 +126,9 @@ export function FoldersView({ onOpenFolder }: FoldersViewProps) {
                     </button>
                     <button
                       type="button"
-                      onClick={() => void animateExit([`folder:${sec.id}`]).then(() => deleteSection(sec.id))}
+                      onClick={() => setPendingDelete(sec)}
                       title="Delete folder"
+                      aria-label={`Delete folder ${sec.name}`}
                       className="nf-icon-btn hover:!text-[color:var(--danger)]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -140,6 +144,20 @@ export function FoldersView({ onOpenFolder }: FoldersViewProps) {
           <div className="nf-card nf-float-in p-6 text-center text-sm text-muted">No folders yet. Create one above to organize notes.</div>
         )}
       </div>
+
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete folder?"
+          message={`Delete "${pendingDelete.name}"? Notes inside will stay in Unfiled.`}
+          confirmLabel="Delete"
+          onConfirm={() => {
+            const id = pendingDelete.id;
+            setPendingDelete(null);
+            void animateExit([`folder:${id}`]).then(() => deleteSection(id));
+          }}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
     </div>
   );
 }

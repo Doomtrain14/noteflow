@@ -20,7 +20,7 @@ export interface ServerDraft {
 
 interface ServerPickerProps {
   /** Asked before switching away from the current server (e.g. pending offline changes); return false to cancel. */
-  confirmSwitch?: () => boolean;
+  confirmSwitch?: () => boolean | Promise<boolean>;
   onDraftChange?: (draft: ServerDraft) => void;
 }
 
@@ -39,14 +39,14 @@ export function ServerPicker({ confirmSwitch, onDraftChange }: ServerPickerProps
     onDraftChangeRef.current?.({ choice, url: draft });
   }, [choice, draft]);
 
-  function choose(next: ServerMode) {
+  async function choose(next: ServerMode) {
     setStatus(null);
     if (next === 'custom') {
       setChoice('custom');
       window.setTimeout(() => inputRef.current?.focus(), 120);
       return;
     }
-    if (serverConfig.mode !== 'cloud' && confirmSwitch && !confirmSwitch()) return;
+    if (serverConfig.mode !== 'cloud' && confirmSwitch && !(await confirmSwitch())) return;
     setChoice('cloud');
     if (serverConfig.mode !== 'cloud') applyServerConfig({ mode: 'cloud', customUrl: serverConfig.customUrl });
   }
@@ -64,7 +64,7 @@ export function ServerPicker({ confirmSwitch, onDraftChange }: ServerPickerProps
     setStatus(result);
     if (!result.ok) return;
     const changed = effectiveServerUrl(next) !== effectiveServerUrl(serverConfig);
-    if (changed && confirmSwitch && !confirmSwitch()) return;
+    if (changed && confirmSwitch && !(await confirmSwitch())) return;
     const saved = applyServerConfig(next);
     if (saved.mode === 'cloud') {
       setChoice('cloud');
@@ -81,7 +81,7 @@ export function ServerPicker({ confirmSwitch, onDraftChange }: ServerPickerProps
         size="lg"
         fullWidth
         value={choice}
-        onChange={choose}
+        onChange={v => void choose(v)}
         options={[
           { value: 'cloud', label: CLOUD_LABEL, icon: <Cloud className="h-4 w-4 text-accent" /> },
           { value: 'custom', label: 'Use self-hosted', icon: <Server className="h-4 w-4 text-accent" /> },

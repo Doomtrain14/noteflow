@@ -269,6 +269,50 @@ button {
   background: color-mix(in srgb, var(--bg-elevated) 88%, var(--danger));
 }
 
+.nf-btn-danger-solid {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.nf-btn-danger-solid:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 88%, #000);
+}
+
+/* Slim tap-to-insert-text slot between/around non-text editor blocks */
+.nf-text-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.42;
+  transition: opacity 150ms ease, color 150ms ease, background-color 150ms ease;
+}
+
+.nf-text-slot:hover,
+.nf-text-slot:focus-visible {
+  opacity: 1;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.nf-text-slot-line {
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+  transition: background-color 150ms ease;
+}
+
+.nf-text-slot:hover .nf-text-slot-line,
+.nf-text-slot:focus-visible .nf-text-slot-line {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
 .nf-icon-btn {
   display: inline-flex;
   align-items: center;

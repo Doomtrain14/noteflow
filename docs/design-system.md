@@ -115,5 +115,6 @@ Tapping a photo in a note opens a full-screen viewer (ported from Piks' lightbox
 ## 11. Effortless Note-Taking UX
 - **Quick-add**: the [+] in the notes header (phones) or the rail (tablet/desktop), plus `Ctrl/Cmd+N` on web. It creates and opens a fresh note immediately.
 - **Autosave & sync status**: a subtle header chip (`Saved`, `Saving…`, `Offline · N`) — no Save button. Offline mode only follows real connectivity loss and recovers automatically.
-- **Block & Markdown quick-format bar**: one scrollable row while typing: `Heading`, `Bold`, `Italic`, `Quote`, `Checklist`, `Bullet`, `Code`, `Photo`, `File`.
+- **Inline blocks & Markdown format bar**: text blocks size tightly to their content with no forced empty box; inserting a `Checklist`, `Bullet`, `Code`, `Photo`, or `File` splits the active text block right at the cursor so elements sit naturally inline with text above, between, and below. Tap-to-write slots sit between adjacent elements, and a dedicated **Hide Keyboard** button is pinned on the right edge of the format bar.
+- **Keyboard hygiene & safety**: tapping non-input areas or scrolling the notes list after Search dismisses the keyboard automatically; destructive deletes (notes, folders, media/non-empty blocks, emptying Trash) and Sign out always prompt with a themed confirmation dialog.
 - **Interactive checklists** with progress, and a **Locked vault**: locked notes show only their title until unlocked with the 4/6-digit PIN or biometrics (Face ID / Touch ID / BiometricPrompt).

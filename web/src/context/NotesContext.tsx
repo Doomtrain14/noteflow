@@ -4,8 +4,15 @@ import { db, type QueuedOp } from '../lib/db';
 import { pb } from '../lib/pocketbase';
 import type { Block, FileBlock, Note, NoteColor, PhotoBlock, QuickFilter, Section, SortOrder } from '../types';
 import { isRemoteNewer, timestampMs, toIsoTimestamp } from '../utils/dates';
-import { extractPlainText, hasAttachments, hasChecklists } from '../utils/markdown';
-import { sortNotes } from '../utils/noteGrouping';
+import {
+  applyNotePatch,
+  filterNotes,
+  mergeSyncedNotes,
+  noteToCreatePayload,
+  restoreNoteInList,
+  trashNoteInList,
+  type NoteContentPatch,
+} from '../utils/notesState';
 import { classifyRequestError, retryDelayMs } from '../utils/sync';
 import { useAuth } from './AuthContext';
 
@@ -28,15 +35,7 @@ interface SectionRecord extends RecordModel {
   name: string;
 }
 
-export interface NotePatch {
-  title?: string;
-  blocks?: Block[];
-  tags?: string[];
-  color?: NoteColor;
-  isPinned?: boolean;
-  isLocked?: boolean;
-  sectionId?: string | null;
-}
+export type NotePatch = NoteContentPatch;
 
 type SyncResult = { ok: boolean; message: string };
 type QueueInput = Omit<QueuedOp, 'id' | 'queuedAt'>;
@@ -152,17 +151,42 @@ export function NotesProvider({ children }: { children: ReactNode }) {
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'saved' | 'offline'>('idle');
   const [pendingOpsCount, setPendingOpsCount] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
-  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
+  const [quickFilter, setQuickFilterState] = useState<QuickFilter>('all');
   const [sortOrder, setSortOrder] = useState<SortOrder>('updatedAt');
   const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const prevUserIdRef = useRef<string | null>(null);
   const allNotesRef = useRef<Note[]>([]);
   allNotesRef.current = allNotes;
+  const inFlightCountsRef = useRef<Map<string, number>>(new Map());
+  const noteMutationEpochRef = useRef<Map<string, number>>(new Map());
+  const globalEpochRef = useRef(0);
   const syncInFlight = useRef<Promise<SyncResult> | null>(null);
   const syncNowRef = useRef<() => Promise<SyncResult>>(async () => ({ ok: false, message: '' }));
   const needsRetryRef = useRef(false);
   needsRetryRef.current = isOffline || pendingOpsCount > 0;
+
+  const beginNoteMutation = useCallback((id: string) => {
+    inFlightCountsRef.current.set(id, (inFlightCountsRef.current.get(id) ?? 0) + 1);
+    globalEpochRef.current += 1;
+    noteMutationEpochRef.current.set(id, globalEpochRef.current);
+  }, []);
+
+  const endNoteMutation = useCallback((id: string) => {
+    const remaining = (inFlightCountsRef.current.get(id) ?? 1) - 1;
+    if (remaining <= 0) inFlightCountsRef.current.delete(id);
+    else inFlightCountsRef.current.set(id, remaining);
+  }, []);
+
+  const setQuickFilter = useCallback(
+    (next: QuickFilter) => {
+      setQuickFilterState(next);
+      if (next === 'trash' && user) {
+        void syncNowRef.current();
+      }
+    },
+    [user]
+  );
 
   const markOffline = useCallback(() => {
     setIsOffline(true);
@@ -247,24 +271,27 @@ export function NotesProvider({ children }: { children: ReactNode }) {
   const pushNoteUpdate = useCallback(
     async (id: string, body: Record<string, unknown>, baseUpdatedAt?: string) => {
       const queueOp: QueueInput = { type: 'update', collection: 'notes', recordId: id, payload: body, baseUpdatedAt };
-      // Earlier edits still waiting in the queue must reach the server first, so merge and flush in order.
-      const queuedForNote = await db.queue.where('recordId').equals(id).count().catch(() => 0);
-      if (queuedForNote > 0) {
-        await enqueue(queueOp);
-        void syncNowRef.current();
-        return;
-      }
-      setSyncStatus('syncing');
+      beginNoteMutation(id);
       try {
+        // Earlier edits still waiting in the queue must reach the server first, so merge and flush in order.
+        const queuedForNote = await db.queue.where('recordId').equals(id).count().catch(() => 0);
+        if (queuedForNote > 0) {
+          await enqueue(queueOp);
+          void syncNowRef.current();
+          return;
+        }
+        setSyncStatus('syncing');
         const rec = await pb.collection('notes').update<NoteRecord>(id, body);
         applyServerTimestamps(rec);
         setIsOffline(false);
         setSyncStatus('saved');
       } catch (err) {
         await handleWriteFailure(err, queueOp);
+      } finally {
+        endNoteMutation(id);
       }
     },
-    [applyServerTimestamps, enqueue, handleWriteFailure]
+    [applyServerTimestamps, beginNoteMutation, endNoteMutation, enqueue, handleWriteFailure]
   );
 
   const flushQueue = useCallback(async (): Promise<'ok' | 'offline' | 'aborted'> => {
@@ -286,17 +313,15 @@ export function NotesProvider({ children }: { children: ReactNode }) {
             }
             const localNote = allNotesRef.current.find(n => n.id === op.recordId);
             if (remote && localNote && isRemoteNewer(remote.updated, op.baseUpdatedAt)) {
-              await pb.collection('notes').create({
-                id: makeId(),
-                user: user.id,
-                title: `${localNote.title || 'Untitled'} (Conflict Copy)`,
-                blocks: localNote.blocks,
-                tags: localNote.tags,
-                color: localNote.color,
-                is_pinned: false,
-                locked: localNote.isLocked,
-                section: localNote.sectionId || null,
-              });
+              await pb.collection('notes').create(
+                noteToCreatePayload({
+                  ...localNote,
+                  id: makeId(),
+                  userId: user.id,
+                  title: `${localNote.title || 'Untitled'} (Conflict Copy)`,
+                  isPinned: false,
+                })
+              );
               await db.queue.delete(op.id!);
               continue;
             }
@@ -338,6 +363,7 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         setSyncStatus('idle');
         return { ok: false, message: 'Sync was interrupted — retrying.' };
       }
+      const syncStartEpoch = globalEpochRef.current;
       const [noteRecords, sectionRecords] = await Promise.all([
         pb.collection('notes').getFullList<NoteRecord>({ filter: `user = '${user.id}'` }),
         pb.collection('sections').getFullList<SectionRecord>({ filter: `user = '${user.id}'` }),
@@ -349,16 +375,41 @@ export function NotesProvider({ children }: { children: ReactNode }) {
       const queuedCreateIds = new Set(
         remaining.filter(q => q.type === 'create' && q.collection === 'notes').map(q => q.recordId)
       );
-      const localOnly = (await db.notes.where('userId').equals(user.id).toArray()).filter(n =>
-        queuedCreateIds.has(n.id)
+      const queuedUpdateIds = new Set(
+        remaining.filter(q => q.type === 'update' && q.collection === 'notes').map(q => q.recordId)
       );
-      const merged = [...serverNotes, ...localOnly.filter(lo => !serverNotes.some(sn => sn.id === lo.id))];
+      const queuedDeleteIds = new Set(
+        remaining.filter(q => q.type === 'delete' && q.collection === 'notes').map(q => q.recordId)
+      );
+      const protectedIds = new Set<string>(inFlightCountsRef.current.keys());
+      for (const [id, epoch] of noteMutationEpochRef.current.entries()) {
+        if (epoch > syncStartEpoch) protectedIds.add(id);
+      }
 
+      const cachedNotes = await db.notes.where('userId').equals(user.id).toArray().catch(() => [] as Note[]);
+      const currentLocal = allNotesRef.current;
+      const currentIds = new Set(currentLocal.map(n => n.id));
+      const localCandidates = [
+        ...currentLocal,
+        ...cachedNotes.filter(n => !currentIds.has(n.id) && queuedCreateIds.has(n.id)),
+      ];
+
+      const merged = mergeSyncedNotes(serverNotes, localCandidates, {
+        queuedCreateIds,
+        queuedUpdateIds,
+        queuedDeleteIds,
+        protectedIds,
+      });
+
+      allNotesRef.current = merged;
       setAllNotes(merged);
       setSections(serverSections);
       setIsOffline(false);
       setSyncStatus('saved');
-      await db.notes.bulkPut(serverNotes).catch(() => {});
+      const safeServerNotes = serverNotes.filter(
+        sn => !protectedIds.has(sn.id) && !queuedUpdateIds.has(sn.id) && !queuedDeleteIds.has(sn.id)
+      );
+      await db.notes.bulkPut(safeServerNotes).catch(() => {});
       await db.sections.bulkPut(serverSections).catch(() => {});
       return { ok: true, message: `Synced ${serverNotes.length} notes` };
     } catch (err) {
@@ -473,6 +524,7 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     if (!user) return;
     void pb.collection('notes').subscribe<NoteRecord>('*', e => {
       if (e.record.user !== user.id) return;
+      if (inFlightCountsRef.current.has(e.record.id)) return;
       if (e.action === 'create') {
         const incoming = mapNote(e.record);
         setAllNotes(prev => (prev.some(n => n.id === incoming.id) ? prev : [incoming, ...prev]));
@@ -533,21 +585,16 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         createdAt: now,
         updatedAt: now,
       };
-      setAllNotes(prev => [newNote, ...prev]);
+      setAllNotes(prev => {
+        const next = [newNote, ...prev];
+        allNotesRef.current = next;
+        return next;
+      });
       setActiveNoteId(id);
       void db.notes.put(newNote).catch(() => {});
 
-      const payload = {
-        id,
-        user: user.id,
-        title: '',
-        blocks: newNote.blocks,
-        tags: newNote.tags,
-        color: 'default',
-        is_pinned: false,
-        locked: newNote.isLocked,
-        section: sectionId || null,
-      };
+      const payload = noteToCreatePayload(newNote);
+      beginNoteMutation(id);
       setSyncStatus('syncing');
       try {
         const rec = await pb.collection('notes').create<NoteRecord>(payload);
@@ -556,10 +603,12 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         setSyncStatus('saved');
       } catch (err) {
         await handleWriteFailure(err, { type: 'create', collection: 'notes', recordId: id, payload });
+      } finally {
+        endNoteMutation(id);
       }
       return id;
     },
-    [user, activeSectionId, activeTag, applyServerTimestamps, handleWriteFailure]
+    [user, activeSectionId, activeTag, applyServerTimestamps, beginNoteMutation, endNoteMutation, handleWriteFailure]
   );
 
   const updateNote = useCallback(
@@ -568,23 +617,11 @@ export function NotesProvider({ children }: { children: ReactNode }) {
       const baseUpdatedAt = existing?.serverUpdatedAt || existing?.updatedAt || undefined;
       const now = new Date().toISOString();
 
-      setAllNotes(prev =>
-        prev.map(n =>
-          n.id !== id
-            ? n
-            : {
-                ...n,
-                title: patch.title ?? n.title,
-                blocks: patch.blocks ?? n.blocks,
-                tags: patch.tags ?? n.tags,
-                color: patch.color ?? n.color,
-                isPinned: patch.isPinned ?? n.isPinned,
-                isLocked: patch.isLocked ?? n.isLocked,
-                sectionId: patch.sectionId !== undefined ? patch.sectionId : n.sectionId,
-                updatedAt: now,
-              }
-        )
-      );
+      setAllNotes(prev => {
+        const next = prev.map(n => (n.id !== id ? n : applyNotePatch(n, patch, now)));
+        allNotesRef.current = next;
+        return next;
+      });
 
       const pbBody: Record<string, unknown> = {};
       if (patch.title !== undefined) pbBody.title = patch.title;
@@ -599,14 +636,8 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         .where('id')
         .equals(id)
         .modify(n => {
-          if (patch.title !== undefined) n.title = patch.title;
-          if (patch.blocks !== undefined) n.blocks = patch.blocks;
-          if (patch.tags !== undefined) n.tags = patch.tags;
-          if (patch.color !== undefined) n.color = patch.color;
-          if (patch.isPinned !== undefined) n.isPinned = patch.isPinned;
-          if (patch.isLocked !== undefined) n.isLocked = patch.isLocked;
-          if (patch.sectionId !== undefined) n.sectionId = patch.sectionId;
-          n.updatedAt = now;
+          const patched = applyNotePatch(n, patch, now);
+          Object.assign(n, patched);
         })
         .catch(() => {});
 
@@ -618,17 +649,25 @@ export function NotesProvider({ children }: { children: ReactNode }) {
   const deleteNote = useCallback(
     async (id: string) => {
       const deletedAt = new Date().toISOString();
-      setAllNotes(prev => prev.map(n => (n.id === id ? { ...n, deletedAt } : n)));
-      if (activeNoteId === id) setActiveNoteId(null);
+      setAllNotes(prev => {
+        const next = trashNoteInList(prev, id, deletedAt);
+        allNotesRef.current = next;
+        return next;
+      });
+      setActiveNoteId(curr => (curr === id ? null : curr));
       void db.notes.where('id').equals(id).modify({ deletedAt }).catch(() => {});
       await pushNoteUpdate(id, { deleted_at: deletedAt });
     },
-    [activeNoteId, pushNoteUpdate]
+    [pushNoteUpdate]
   );
 
   const restoreNote = useCallback(
     (id: string) => {
-      setAllNotes(prev => prev.map(n => (n.id === id ? { ...n, deletedAt: null } : n)));
+      setAllNotes(prev => {
+        const next = restoreNoteInList(prev, id);
+        allNotesRef.current = next;
+        return next;
+      });
       void db.notes.where('id').equals(id).modify({ deletedAt: null }).catch(() => {});
       void pushNoteUpdate(id, { deleted_at: null });
     },
@@ -646,16 +685,27 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         .filter((b): b is FileBlock => b.type === 'file')
         .map(b => b.storagePath)
         .filter(Boolean);
-      setAllNotes(prev => prev.filter(n => n.id !== id));
-      if (activeNoteId === id) setActiveNoteId(null);
+      beginNoteMutation(id);
+      setAllNotes(prev => {
+        const next = prev.filter(n => n.id !== id);
+        allNotesRef.current = next;
+        return next;
+      });
+      setActiveNoteId(curr => (curr === id ? null : curr));
       void db.notes.delete(id).catch(() => {});
-      await Promise.allSettled([
-        ...photoIds.map(pid => pb.collection('note_photos').delete(pid)),
-        ...fileIds.map(fid => pb.collection('note_attachments').delete(fid)),
-        pb.collection('notes').delete(id),
-      ]);
+      try {
+        await Promise.allSettled([
+          ...photoIds.map(pid => pb.collection('note_photos').delete(pid)),
+          ...fileIds.map(fid => pb.collection('note_attachments').delete(fid)),
+        ]);
+        await pb.collection('notes').delete(id);
+      } catch (err) {
+        await handleWriteFailure(err, { type: 'delete', collection: 'notes', recordId: id, payload: {} });
+      } finally {
+        endNoteMutation(id);
+      }
     },
-    [activeNoteId]
+    [beginNoteMutation, endNoteMutation, handleWriteFailure]
   );
 
   const emptyTrash = useCallback(async () => {
@@ -865,23 +915,18 @@ export function NotesProvider({ children }: { children: ReactNode }) {
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
   }, [notes, pinUnlocked]);
 
-  const filteredNotes = useMemo(() => {
-    const source = quickFilter === 'trash' ? trashedNotes : notes;
-    const q = searchQuery.trim().toLowerCase();
-    const matches = source.filter(n => {
-      if (quickFilter === 'pinned' && !n.isPinned) return false;
-      if (quickFilter === 'checklists' && !hasChecklists(n)) return false;
-      if (quickFilter === 'attachments' && !hasAttachments(n)) return false;
-      if (activeSectionId && n.sectionId !== activeSectionId) return false;
-      if (activeTag && !n.tags.includes(activeTag)) return false;
-      if (!q) return true;
-      if (n.title.toLowerCase().includes(q)) return true;
-      if (n.isLocked && !pinUnlocked) return false;
-      if (n.tags.some(t => t.toLowerCase().includes(q))) return true;
-      return extractPlainText(n.blocks).toLowerCase().includes(q);
-    });
-    return sortNotes(matches, sortOrder);
-  }, [notes, trashedNotes, quickFilter, activeSectionId, activeTag, searchQuery, sortOrder, pinUnlocked]);
+  const filteredNotes = useMemo(
+    () =>
+      filterNotes(allNotes, {
+        quickFilter,
+        activeSectionId,
+        activeTag,
+        searchQuery,
+        sortOrder,
+        pinUnlocked,
+      }),
+    [allNotes, quickFilter, activeSectionId, activeTag, searchQuery, sortOrder, pinUnlocked]
+  );
 
   const activeNote = useMemo(() => allNotes.find(n => n.id === activeNoteId) ?? null, [allNotes, activeNoteId]);
 

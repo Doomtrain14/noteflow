@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bold,
@@ -15,6 +15,7 @@ import {
   Heading2,
   Image as ImageIcon,
   Italic,
+  KeyboardOff,
   List,
   Loader2,
   Lock,
@@ -36,11 +37,13 @@ import { useTheme } from '../context/ThemeContext';
 import { resolveFileUrl } from '../lib/pocketbase';
 import type { Block, FileBlock, Note, NoteColor, PhotoBlock, TextBlock } from '../types';
 import { formatRelativeTime } from '../utils/dates';
+import { applyMarkdownAtCursor, ensureTextBetween, insertBlockAtCursor } from '../utils/editorBlocks';
 import { formatFileSize, renderMarkdownHtml } from '../utils/markdown';
 import { NfMotion, prefersReducedMotion } from '../utils/motion';
 import { extractViewerPhotos } from '../utils/photoViewer';
 import { NOTE_TINTS, getNoteTintStyle } from '../utils/theme';
 import { animateExit, useFlip } from './BubbleReveal';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Checkbox, Select, Switch } from './Controls';
 import { FadeImage } from './FadeImage';
 import { PhotoViewer } from './PhotoViewer';
@@ -52,10 +55,109 @@ interface NoteEditorProps {
   onRequestPinSetup: (afterSetup: () => void) => void;
 }
 
+interface PendingConfirm {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+}
+
 const CODE_LANGUAGES = ['plaintext', 'typescript', 'javascript', 'python', 'swift', 'kotlin', 'go', 'sql', 'bash', 'json', 'html', 'css'];
 
 function makeId() {
   return crypto.randomUUID();
+}
+
+function makeTextBlock(): TextBlock {
+  return { id: makeId(), type: 'text', content: '' };
+}
+
+function syncTextareaHeight(el: HTMLTextAreaElement) {
+  const scrollParent = el.closest<HTMLElement>('[data-editor-scroll]');
+  const savedTop = scrollParent?.scrollTop;
+  el.style.height = '0px';
+  el.style.height = `${Math.max(28, el.scrollHeight)}px`;
+  if (scrollParent && savedTop !== undefined) {
+    scrollParent.scrollTop = savedTop;
+  }
+}
+
+function AutoGrowTextarea({
+  value,
+  inputRef,
+  onChange,
+  onFocus,
+  onSelect,
+  onKeyUp,
+  onClick,
+  placeholder,
+  className,
+}: {
+  value: string;
+  inputRef: (el: HTMLTextAreaElement | null) => void;
+  onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void;
+  onFocus: (e: React.FocusEvent<HTMLTextAreaElement>) => void;
+  onSelect: (e: React.SyntheticEvent<HTMLTextAreaElement>) => void;
+  onKeyUp: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  onClick: (e: React.MouseEvent<HTMLTextAreaElement>) => void;
+  placeholder: string;
+  className: string;
+}) {
+  const localRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (localRef.current) syncTextareaHeight(localRef.current);
+  }, [value]);
+
+  useEffect(() => {
+    const el = localRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (localRef.current) syncTextareaHeight(localRef.current);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  return (
+    <textarea
+      ref={el => {
+        localRef.current = el;
+        inputRef(el);
+      }}
+      rows={1}
+      value={value}
+      onChange={e => {
+        syncTextareaHeight(e.currentTarget);
+        onChange(e);
+      }}
+      onFocus={onFocus}
+      onSelect={onSelect}
+      onKeyUp={onKeyUp}
+      onClick={onClick}
+      placeholder={placeholder}
+      style={{ minHeight: 28, overflow: 'hidden' }}
+      className={className}
+    />
+  );
+}
+
+function InsertTextSlot({ onInsert }: { onInsert: () => void }) {
+  return (
+    <button
+      type="button"
+      data-keep-keyboard="true"
+      data-insert-text-slot="true"
+      onMouseDown={e => e.preventDefault()}
+      onClick={onInsert}
+      aria-label="Insert text here"
+      className="nf-text-slot"
+    >
+      <span className="nf-text-slot-line" />
+      <span>+ Text</span>
+      <span className="nf-text-slot-line" />
+    </button>
+  );
 }
 
 function ToolbarButton({
@@ -74,9 +176,11 @@ function ToolbarButton({
   return (
     <button
       type="button"
+      data-keep-keyboard="true"
       title={label}
       aria-label={label}
       disabled={disabled}
+      onMouseDown={e => e.preventDefault()}
       onClick={onClick}
       className={`nf-icon-btn shrink-0 text-ink disabled:opacity-50 ${wide ? 'w-auto gap-1.5 px-2.5 text-xs font-semibold' : ''}`}
     >
@@ -116,9 +220,12 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [viewerStart, setViewerStart] = useState<number | null>(null);
-  const [focusedTextBlockId, setFocusedTextBlockId] = useState<string | null>(null);
+  const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
+  const [hasEditorFocus, setHasEditorFocus] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
 
   const saveTimerRef = useRef<number | null>(null);
+  const trashingRef = useRef(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -126,6 +233,13 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
   blocksRef.current = blocks;
   const blockListRef = useRef<HTMLDivElement>(null);
   const knownIds = useRef<Set<string> | null>(null);
+  const activeBlockIdRef = useRef<string | null>(null);
+  const selectionRef = useRef<{ blockId: string; start: number; end: number } | null>(null);
+  const pendingUploadAnchorRef = useRef<{ blockId: string | null; cursorOffset: number | null } | null>(null);
+  const pendingFocusRef = useRef<{ blockId: string; itemId?: string; cursorOffset?: number } | null>(null);
+  const textAreaRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
+  const blockFocusRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const itemInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
 
   useFlip(blockListRef, blocks.map(b => b.id).join(','), null);
 
@@ -149,6 +263,39 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
     }
   }, [blocks]);
 
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    pendingFocusRef.current = null;
+    if (pending.itemId) {
+      const itemEl = itemInputRefs.current.get(pending.itemId);
+      if (itemEl) {
+        itemEl.focus();
+        activeBlockIdRef.current = pending.blockId;
+        setActiveBlockId(pending.blockId);
+      }
+      return;
+    }
+    const textEl = textAreaRefs.current.get(pending.blockId);
+    if (textEl) {
+      textEl.focus();
+      if (pending.cursorOffset !== undefined) {
+        const pos = Math.min(pending.cursorOffset, textEl.value.length);
+        textEl.setSelectionRange(pos, pos);
+        selectionRef.current = { blockId: pending.blockId, start: pos, end: pos };
+      }
+      activeBlockIdRef.current = pending.blockId;
+      setActiveBlockId(pending.blockId);
+      return;
+    }
+    const blockEl = blockFocusRefs.current.get(pending.blockId);
+    if (blockEl) {
+      blockEl.focus();
+      activeBlockIdRef.current = pending.blockId;
+      setActiveBlockId(pending.blockId);
+    }
+  }, [blocks]);
+
   useEffect(() => {
     if (!note.title && note.blocks.every(b => b.type === 'text' && !b.content)) {
       const t = window.setTimeout(() => titleInputRef.current?.focus(), 60);
@@ -168,10 +315,20 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
     []
   );
 
+  function cancelPendingSave() {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  }
+
   function scheduleSave(nextTitle: string, nextBlocks: Block[]) {
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    if (trashingRef.current) return;
+    cancelPendingSave();
     const id = note.id;
     saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      if (trashingRef.current) return;
       updateNote(id, { title: nextTitle, blocks: nextBlocks });
     }, 320);
   }
@@ -182,9 +339,10 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
   }
 
   function commitBlocks(next: Block[], immediate = false) {
+    if (trashingRef.current) return;
     setBlocks(next);
     if (immediate) {
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      cancelPendingSave();
       updateNote(note.id, { title, blocks: next });
     } else {
       scheduleSave(title, next);
@@ -193,14 +351,14 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
 
   function updateBlock(blockId: string, updater: (b: Block) => Block, immediate = false) {
     commitBlocks(
-      blocks.map(b => (b.id === blockId ? updater(b) : b)),
+      blocksRef.current.map(b => (b.id === blockId ? updater(b) : b)),
       immediate
     );
   }
 
   function removeBlock(blockId: string) {
     const next = blocksRef.current.filter(b => b.id !== blockId);
-    commitBlocks(next.length > 0 ? next : [{ id: makeId(), type: 'text', content: '' }], true);
+    commitBlocks(next.length > 0 ? next : [makeTextBlock()], true);
   }
 
   /** Collapses + fades the block out, then removes it; the blocks below slide up (useFlip). */
@@ -216,22 +374,236 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
       .then(() => removeBlock(blockId));
   }
 
-  function addBlock(block: Block) {
-    commitBlocks([...blocks, block], true);
+  function requestRemoveBlock(block: Block) {
+    if (block.type === 'photo') {
+      setPendingConfirm({
+        title: 'Remove photo?',
+        message: 'This photo will be removed from the note.',
+        confirmLabel: 'Remove',
+        onConfirm: () => {
+          setPendingConfirm(null);
+          removeBlockAnimated(block.id);
+        },
+      });
+      return;
+    }
+    if (block.type === 'file') {
+      setPendingConfirm({
+        title: 'Remove attachment?',
+        message: `Remove "${block.filename}" from this note?`,
+        confirmLabel: 'Remove',
+        onConfirm: () => {
+          setPendingConfirm(null);
+          removeBlockAnimated(block.id);
+        },
+      });
+      return;
+    }
+    if (block.type === 'checklist') {
+      const hasContent = block.items.some(item => item.text.trim().length > 0);
+      if (!hasContent) {
+        removeBlockAnimated(block.id);
+        return;
+      }
+      setPendingConfirm({
+        title: 'Remove Checklist?',
+        message: "This block's content will be removed from the note.",
+        confirmLabel: 'Remove',
+        onConfirm: () => {
+          setPendingConfirm(null);
+          removeBlockAnimated(block.id);
+        },
+      });
+      return;
+    }
+    if (block.type === 'bullet') {
+      const hasContent = block.items.some(item => item.text.trim().length > 0);
+      if (!hasContent) {
+        removeBlockAnimated(block.id);
+        return;
+      }
+      setPendingConfirm({
+        title: 'Remove Bullet list?',
+        message: "This block's content will be removed from the note.",
+        confirmLabel: 'Remove',
+        onConfirm: () => {
+          setPendingConfirm(null);
+          removeBlockAnimated(block.id);
+        },
+      });
+      return;
+    }
+    if (block.type === 'code') {
+      if (block.code.trim().length === 0) {
+        removeBlockAnimated(block.id);
+        return;
+      }
+      setPendingConfirm({
+        title: 'Remove Code block?',
+        message: "This block's content will be removed from the note.",
+        confirmLabel: 'Remove',
+        onConfirm: () => {
+          setPendingConfirm(null);
+          removeBlockAnimated(block.id);
+        },
+      });
+      return;
+    }
+    if (block.type === 'text') {
+      if (block.content.trim().length === 0) {
+        removeBlockAnimated(block.id);
+        return;
+      }
+      setPendingConfirm({
+        title: 'Remove text block?',
+        message: "This block's content will be removed from the note.",
+        confirmLabel: 'Remove',
+        onConfirm: () => {
+          setPendingConfirm(null);
+          removeBlockAnimated(block.id);
+        },
+      });
+    }
+  }
+
+  function requestTrashNote() {
+    const label = title.trim() || 'Untitled';
+    setPendingConfirm({
+      title: 'Move to Trash?',
+      message: `Move "${label}" to Trash? You can restore it from Trash later.`,
+      confirmLabel: 'Move to Trash',
+      onConfirm: () => {
+        setPendingConfirm(null);
+        trashingRef.current = true;
+        cancelPendingSave();
+        void animateExit([`note:${note.id}`]).then(() => deleteNote(note.id));
+      },
+    });
+  }
+
+  function recordTextSelection(blockId: string, el: HTMLTextAreaElement) {
+    activeBlockIdRef.current = blockId;
+    setActiveBlockId(blockId);
+    selectionRef.current = {
+      blockId,
+      start: el.selectionStart ?? el.value.length,
+      end: el.selectionEnd ?? el.value.length,
+    };
+  }
+
+  function recordNonTextFocus(blockId: string) {
+    activeBlockIdRef.current = blockId;
+    setActiveBlockId(blockId);
+    selectionRef.current = null;
+  }
+
+  function insertBlock(block: Block) {
+    const curBlockId = activeBlockIdRef.current;
+    const curOffset =
+      selectionRef.current && selectionRef.current.blockId === curBlockId
+        ? selectionRef.current.start
+        : null;
+    const res = insertBlockAtCursor(blocksRef.current, curBlockId, curOffset, block, makeTextBlock);
+    pendingFocusRef.current = { blockId: res.focusTarget, cursorOffset: 0 };
+    setPreviewMode(false);
+    commitBlocks(res.blocks, true);
   }
 
   function applyMarkdownSnippet(prefix: string, suffix = '') {
-    const target =
-      blocks.find((b): b is TextBlock => b.type === 'text' && b.id === focusedTextBlockId) ??
-      [...blocks].reverse().find((b): b is TextBlock => b.type === 'text');
-    if (!target) {
-      addBlock({ id: makeId(), type: 'text', content: `${prefix}${suffix}` });
+    const curBlockId = activeBlockIdRef.current;
+    const sel = selectionRef.current && selectionRef.current.blockId === curBlockId ? selectionRef.current : null;
+    const res = applyMarkdownAtCursor(
+      blocksRef.current,
+      curBlockId,
+      sel?.start ?? null,
+      sel?.end ?? null,
+      prefix,
+      suffix,
+      makeTextBlock
+    );
+    pendingFocusRef.current = { blockId: res.targetBlockId, cursorOffset: res.newCursorOffset };
+    setPreviewMode(false);
+    commitBlocks(res.blocks, true);
+  }
+
+  function handleInsertTextBetween(afterIndex: number) {
+    const res = ensureTextBetween(blocksRef.current, afterIndex, makeTextBlock);
+    setPreviewMode(false);
+    if (res.blocks !== blocksRef.current) {
+      pendingFocusRef.current = { blockId: res.textBlockId, cursorOffset: 0 };
+      commitBlocks(res.blocks, true);
+    } else {
+      const el = textAreaRefs.current.get(res.textBlockId);
+      if (el) {
+        el.focus();
+        el.setSelectionRange(0, 0);
+        recordTextSelection(res.textBlockId, el);
+      }
+    }
+  }
+
+  function captureUploadAnchor() {
+    const curBlockId = activeBlockIdRef.current;
+    pendingUploadAnchorRef.current = {
+      blockId: curBlockId,
+      cursorOffset:
+        selectionRef.current && selectionRef.current.blockId === curBlockId
+          ? selectionRef.current.start
+          : null,
+    };
+  }
+
+  function insertUploadedBlocks(added: Block[]) {
+    if (added.length === 0) return;
+    const anchor = pendingUploadAnchorRef.current;
+    pendingUploadAnchorRef.current = null;
+    let nextBlocks = blocksRef.current;
+    let curBlockId = anchor ? anchor.blockId : activeBlockIdRef.current;
+    let curOffset = anchor ? anchor.cursorOffset : null;
+    let focusTarget = added[added.length - 1].id;
+
+    for (const blk of added) {
+      const res = insertBlockAtCursor(nextBlocks, curBlockId, curOffset, blk, makeTextBlock);
+      nextBlocks = res.blocks;
+      focusTarget = res.focusTarget;
+      curBlockId = blk.id;
+      curOffset = null;
+    }
+
+    pendingFocusRef.current = { blockId: focusTarget, cursorOffset: 0 };
+    setPreviewMode(false);
+    commitBlocks(nextBlocks, true);
+  }
+
+  function handleHideKeyboard() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      active.blur();
+    }
+    setHasEditorFocus(false);
+  }
+
+  function handleEditorFocusCapture(e: React.FocusEvent<HTMLDivElement>) {
+    const target = e.target;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    ) {
+      setHasEditorFocus(true);
+    }
+  }
+
+  function handleEditorBlurCapture(e: React.FocusEvent<HTMLDivElement>) {
+    const next = e.relatedTarget;
+    if (
+      next instanceof HTMLElement &&
+      e.currentTarget.contains(next) &&
+      (next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement || next.isContentEditable)
+    ) {
       return;
     }
-    const inline = prefix.startsWith('*');
-    const joiner = target.content && !target.content.endsWith('\n') && !inline ? '\n' : '';
-    updateBlock(target.id, b => (b.type === 'text' ? { ...b, content: `${target.content}${joiner}${prefix}${suffix}` } : b), true);
-    setPreviewMode(false);
+    setHasEditorFocus(false);
   }
 
   function handleAddTag() {
@@ -250,7 +622,10 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
   }
 
   async function handlePhotoUpload(files: FileList | null) {
-    if (!files || files.length === 0) return;
+    if (!files || files.length === 0) {
+      pendingUploadAnchorRef.current = null;
+      return;
+    }
     setUploadError('');
     setUploading(true);
     try {
@@ -264,8 +639,9 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
         const { url, storagePath } = await uploadPhoto(file);
         added.push({ id: makeId(), type: 'photo', url, storagePath, caption: '' });
       }
-      if (added.length > 0) commitBlocks([...blocks, ...added], true);
+      insertUploadedBlocks(added);
     } catch (err) {
+      pendingUploadAnchorRef.current = null;
       setUploadError(err instanceof Error ? err.message : 'Photo upload failed.');
     } finally {
       setUploading(false);
@@ -274,7 +650,10 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
   }
 
   async function handleFileUpload(files: FileList | null) {
-    if (!files || files.length === 0) return;
+    if (!files || files.length === 0) {
+      pendingUploadAnchorRef.current = null;
+      return;
+    }
     setUploadError('');
     setUploading(true);
     try {
@@ -287,8 +666,9 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
         const uploaded = await uploadAttachment(file);
         added.push({ id: makeId(), ...uploaded });
       }
-      if (added.length > 0) commitBlocks([...blocks, ...added], true);
+      insertUploadedBlocks(added);
     } catch (err) {
+      pendingUploadAnchorRef.current = null;
       setUploadError(err instanceof Error ? err.message : 'Attachment upload failed.');
     } finally {
       setUploading(false);
@@ -352,6 +732,8 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
     <div
       className="relative flex h-full flex-col overflow-hidden"
       style={{ backgroundColor: note.color === 'default' ? 'var(--bg-canvas)' : tint.backgroundColor }}
+      onFocusCapture={handleEditorFocusCapture}
+      onBlurCapture={handleEditorBlurCapture}
     >
       {/* Editor header */}
       <header
@@ -434,8 +816,9 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
           </button>
           <button
             type="button"
-            onClick={() => void animateExit([`note:${note.id}`]).then(() => deleteNote(note.id))}
+            onClick={requestTrashNote}
             title="Move to trash"
+            aria-label="Move to trash"
             className="nf-icon-btn hover:!text-[color:var(--danger)]"
           >
             <Trash2 className="h-4 w-4" />
@@ -508,12 +891,17 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
       )}
 
       {/* Editor surface */}
-      <div className="flex-1 overflow-y-auto px-4 pb-32 pt-5 md:px-10 md:pb-28">
-        <div className="mx-auto max-w-[780px] space-y-4">
+      <div data-editor-scroll className="flex-1 overflow-y-auto px-4 pb-32 pt-5 md:px-10 md:pb-28">
+        <div className="mx-auto max-w-[780px] space-y-3">
           <input
             ref={titleInputRef}
             type="text"
             value={title}
+            onFocus={() => {
+              activeBlockIdRef.current = null;
+              setActiveBlockId(null);
+              selectionRef.current = null;
+            }}
             onChange={e => handleTitleChange(e.target.value)}
             placeholder="Note title…"
             className="w-full bg-transparent text-[25px] font-bold tracking-[-0.025em] text-ink placeholder:text-muted/60 focus:outline-none"
@@ -549,6 +937,11 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
               <input
                 type="text"
                 value={tagInput}
+                onFocus={() => {
+                  activeBlockIdRef.current = null;
+                  setActiveBlockId(null);
+                  selectionRef.current = null;
+                }}
                 onChange={e => setTagInput(e.target.value)}
                 placeholder="Add tag"
                 className="w-[70px] bg-transparent text-xs text-ink transition-all placeholder:text-muted focus:w-[120px] focus:outline-none"
@@ -565,14 +958,26 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
             </div>
           )}
 
-          <div ref={blockListRef} className="space-y-3 pt-1">
-            {blocks.map(block => {
+          <div ref={blockListRef} className="space-y-1.5 pt-1">
+            {!previewMode && blocks.length > 0 && blocks[0].type !== 'text' && (
+              <InsertTextSlot onInsert={() => handleInsertTextBetween(-1)} />
+            )}
+
+            {blocks.map((block, blockIndex) => {
+              const nextBlock = blockIndex + 1 < blocks.length ? blocks[blockIndex + 1] : null;
+              const showSlotAfter =
+                !previewMode && block.type !== 'text' && (nextBlock === null || nextBlock.type !== 'text');
+
+              let rendered: React.ReactNode = null;
+
               if (block.type === 'text') {
-                return (
-                  <div key={block.id} data-block-id={block.id} className="group relative">
+                const isOnlyBlock = blocks.length === 1;
+                const isTrailingOrFocused = blockIndex === blocks.length - 1 || activeBlockId === block.id;
+                rendered = (
+                  <div data-block-id={block.id} className="group relative">
                     {previewMode ? (
                       <div
-                        className="min-h-[40px] p-1 text-[15px] text-ink"
+                        className="min-h-[28px] py-0.5 text-[15px] text-ink"
                         dangerouslySetInnerHTML={{
                           __html: block.content.trim()
                             ? renderMarkdownHtml(block.content)
@@ -580,37 +985,49 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                         }}
                       />
                     ) : (
-                      <textarea
+                      <AutoGrowTextarea
                         value={block.content}
-                        onFocus={() => setFocusedTextBlockId(block.id)}
+                        inputRef={el => {
+                          if (el) textAreaRefs.current.set(block.id, el);
+                          else textAreaRefs.current.delete(block.id);
+                        }}
+                        onFocus={e => recordTextSelection(block.id, e.currentTarget)}
+                        onSelect={e => recordTextSelection(block.id, e.currentTarget)}
+                        onKeyUp={e => recordTextSelection(block.id, e.currentTarget)}
+                        onClick={e => recordTextSelection(block.id, e.currentTarget)}
                         onChange={e => {
                           const val = e.target.value;
+                          recordTextSelection(block.id, e.currentTarget);
                           updateBlock(block.id, b => (b.type === 'text' ? { ...b, content: val } : b));
                         }}
-                        rows={Math.max(3, block.content.split('\n').length + 1)}
-                        placeholder="Start typing Markdown, ideas, or meeting notes…"
-                        className="w-full resize-none bg-transparent py-1 text-[15.5px] leading-[1.65] text-ink placeholder:text-muted/60 focus:outline-none"
+                        placeholder={
+                          isOnlyBlock
+                            ? 'Start typing Markdown, ideas, or meeting notes…'
+                            : isTrailingOrFocused
+                              ? 'Write text…'
+                              : ''
+                        }
+                        className="w-full resize-none bg-transparent py-0.5 text-[15.5px] leading-[1.55] text-ink placeholder:text-muted/55 focus:outline-none"
                       />
                     )}
                     {blocks.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => removeBlockAnimated(block.id)}
+                        onClick={() => requestRemoveBlock(block)}
                         title="Remove block"
-                        className="nf-icon-btn absolute -right-1 top-1 hidden h-7 w-7 group-hover:inline-flex"
+                        aria-label="Remove text block"
+                        className="nf-icon-btn absolute -right-1 top-0 hidden h-7 w-7 group-hover:inline-flex"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
                 );
-              }
-
-              if (block.type === 'checklist') {
+              } else if (block.type === 'checklist') {
                 const doneCount = block.items.filter(i => i.checked).length;
                 const pct = block.items.length ? (doneCount / block.items.length) * 100 : 0;
-                return (
-                  <div key={block.id} data-block-id={block.id} className="nf-card space-y-2 p-3.5">
+                rendered = (
+                  <div data-block-id={block.id} className="nf-card space-y-1.5 p-3">
                     <div className="flex items-center justify-between text-xs font-semibold text-muted">
                       <span className="inline-flex items-center gap-1.5">
                         <CheckSquare className="h-3.5 w-3.5 text-accent" />
@@ -628,7 +1045,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                             Clear done
                           </button>
                         )}
-                        <button type="button" onClick={() => removeBlockAnimated(block.id)} className="nf-icon-btn h-6 w-6" aria-label="Remove checklist">
+                        <button type="button" onClick={() => requestRemoveBlock(block)} className="nf-icon-btn h-6 w-6" aria-label="Remove checklist">
                           <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
@@ -654,8 +1071,18 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                           }
                         />
                         <input
+                          ref={el => {
+                            if (el) {
+                              itemInputRefs.current.set(item.id, el);
+                              if (idx === 0) blockFocusRefs.current.set(block.id, el);
+                            } else {
+                              itemInputRefs.current.delete(item.id);
+                              if (idx === 0) blockFocusRefs.current.delete(block.id);
+                            }
+                          }}
                           type="text"
                           value={item.text}
+                          onFocus={() => recordNonTextFocus(block.id)}
                           onChange={e => {
                             const val = e.target.value;
                             updateBlock(block.id, b =>
@@ -665,18 +1092,40 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                           onKeyDown={e => {
                             if (e.key === 'Enter') {
                               e.preventDefault();
+                              if (idx === block.items.length - 1 && item.text.trim() === '') {
+                                if (block.items.length > 1) {
+                                  const trimmedBlocks = blocksRef.current.map(b =>
+                                    b.id === block.id && b.type === 'checklist' ? { ...b, items: b.items.slice(0, -1) } : b
+                                  );
+                                  const res = ensureTextBetween(trimmedBlocks, blockIndex, makeTextBlock);
+                                  pendingFocusRef.current = { blockId: res.textBlockId, cursorOffset: 0 };
+                                  commitBlocks(res.blocks, true);
+                                } else {
+                                  const withoutBlock = blocksRef.current.filter(b => b.id !== block.id);
+                                  const res = ensureTextBetween(withoutBlock, blockIndex - 1, makeTextBlock);
+                                  pendingFocusRef.current = { blockId: res.textBlockId, cursorOffset: 0 };
+                                  commitBlocks(res.blocks, true);
+                                }
+                                return;
+                              }
+                              const nextItemId = makeId();
+                              pendingFocusRef.current = { blockId: block.id, itemId: nextItemId };
                               updateBlock(
                                 block.id,
                                 b => {
                                   if (b.type !== 'checklist') return b;
                                   const next = [...b.items];
-                                  next.splice(idx + 1, 0, { id: makeId(), text: '', checked: false });
+                                  next.splice(idx + 1, 0, { id: nextItemId, text: '', checked: false });
                                   return { ...b, items: next };
                                 },
                                 true
                               );
                             } else if (e.key === 'Backspace' && !item.text && block.items.length > 1) {
                               e.preventDefault();
+                              const prevItem = block.items[Math.max(0, idx - 1)];
+                              if (prevItem && prevItem.id !== item.id) {
+                                pendingFocusRef.current = { blockId: block.id, itemId: prevItem.id };
+                              }
                               updateBlock(block.id, b => (b.type === 'checklist' ? { ...b, items: b.items.filter(it => it.id !== item.id) } : b), true);
                             }
                           }}
@@ -689,29 +1138,30 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
 
                     <button
                       type="button"
-                      onClick={() =>
+                      data-keep-keyboard="true"
+                      onClick={() => {
+                        const nextItemId = makeId();
+                        pendingFocusRef.current = { blockId: block.id, itemId: nextItemId };
                         updateBlock(
                           block.id,
-                          b => (b.type === 'checklist' ? { ...b, items: [...b.items, { id: makeId(), text: '', checked: false }] } : b),
+                          b => (b.type === 'checklist' ? { ...b, items: [...b.items, { id: nextItemId, text: '', checked: false }] } : b),
                           true
-                        )
-                      }
-                      className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-accent hover:underline"
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 pt-0.5 text-xs font-semibold text-accent hover:underline"
                     >
                       <Plus className="h-3.5 w-3.5" /> Add item
                     </button>
                   </div>
                 );
-              }
-
-              if (block.type === 'bullet') {
-                return (
-                  <div key={block.id} data-block-id={block.id} className="nf-card space-y-2 p-3.5">
+              } else if (block.type === 'bullet') {
+                rendered = (
+                  <div data-block-id={block.id} className="nf-card space-y-1.5 p-3">
                     <div className="flex items-center justify-between text-xs font-semibold text-muted">
                       <span className="inline-flex items-center gap-1.5">
                         <List className="h-3.5 w-3.5 text-accent" /> Bullet list
                       </span>
-                      <button type="button" onClick={() => removeBlockAnimated(block.id)} className="nf-icon-btn h-6 w-6" aria-label="Remove bullet list">
+                      <button type="button" onClick={() => requestRemoveBlock(block)} className="nf-icon-btn h-6 w-6" aria-label="Remove bullet list">
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
@@ -719,8 +1169,18 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                       <div key={item.id} data-block-id={item.id} className="flex items-center gap-2.5">
                         <span className="h-1.5 w-1.5 shrink-0 rounded-[2px] bg-accent" />
                         <input
+                          ref={el => {
+                            if (el) {
+                              itemInputRefs.current.set(item.id, el);
+                              if (idx === 0) blockFocusRefs.current.set(block.id, el);
+                            } else {
+                              itemInputRefs.current.delete(item.id);
+                              if (idx === 0) blockFocusRefs.current.delete(block.id);
+                            }
+                          }}
                           type="text"
                           value={item.text}
+                          onFocus={() => recordNonTextFocus(block.id)}
                           onChange={e => {
                             const val = e.target.value;
                             updateBlock(block.id, b =>
@@ -730,18 +1190,40 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                           onKeyDown={e => {
                             if (e.key === 'Enter') {
                               e.preventDefault();
+                              if (idx === block.items.length - 1 && item.text.trim() === '') {
+                                if (block.items.length > 1) {
+                                  const trimmedBlocks = blocksRef.current.map(b =>
+                                    b.id === block.id && b.type === 'bullet' ? { ...b, items: b.items.slice(0, -1) } : b
+                                  );
+                                  const res = ensureTextBetween(trimmedBlocks, blockIndex, makeTextBlock);
+                                  pendingFocusRef.current = { blockId: res.textBlockId, cursorOffset: 0 };
+                                  commitBlocks(res.blocks, true);
+                                } else {
+                                  const withoutBlock = blocksRef.current.filter(b => b.id !== block.id);
+                                  const res = ensureTextBetween(withoutBlock, blockIndex - 1, makeTextBlock);
+                                  pendingFocusRef.current = { blockId: res.textBlockId, cursorOffset: 0 };
+                                  commitBlocks(res.blocks, true);
+                                }
+                                return;
+                              }
+                              const nextItemId = makeId();
+                              pendingFocusRef.current = { blockId: block.id, itemId: nextItemId };
                               updateBlock(
                                 block.id,
                                 b => {
                                   if (b.type !== 'bullet') return b;
                                   const next = [...b.items];
-                                  next.splice(idx + 1, 0, { id: makeId(), text: '' });
+                                  next.splice(idx + 1, 0, { id: nextItemId, text: '' });
                                   return { ...b, items: next };
                                 },
                                 true
                               );
                             } else if (e.key === 'Backspace' && !item.text && block.items.length > 1) {
                               e.preventDefault();
+                              const prevItem = block.items[Math.max(0, idx - 1)];
+                              if (prevItem && prevItem.id !== item.id) {
+                                pendingFocusRef.current = { blockId: block.id, itemId: prevItem.id };
+                              }
                               updateBlock(block.id, b => (b.type === 'bullet' ? { ...b, items: b.items.filter(it => it.id !== item.id) } : b), true);
                             }
                           }}
@@ -752,20 +1234,21 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                     ))}
                     <button
                       type="button"
-                      onClick={() =>
-                        updateBlock(block.id, b => (b.type === 'bullet' ? { ...b, items: [...b.items, { id: makeId(), text: '' }] } : b), true)
-                      }
-                      className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-accent hover:underline"
+                      data-keep-keyboard="true"
+                      onClick={() => {
+                        const nextItemId = makeId();
+                        pendingFocusRef.current = { blockId: block.id, itemId: nextItemId };
+                        updateBlock(block.id, b => (b.type === 'bullet' ? { ...b, items: [...b.items, { id: nextItemId, text: '' }] } : b), true);
+                      }}
+                      className="inline-flex items-center gap-1 pt-0.5 text-xs font-semibold text-accent hover:underline"
                     >
                       <Plus className="h-3.5 w-3.5" /> Add bullet
                     </button>
                   </div>
                 );
-              }
-
-              if (block.type === 'code') {
-                return (
-                  <div key={block.id} data-block-id={block.id} className="nf-card">
+              } else if (block.type === 'code') {
+                rendered = (
+                  <div data-block-id={block.id} className="nf-card">
                     <div
                       className="flex items-center justify-between rounded-t-lg border-b px-2.5 py-1.5 text-xs"
                       style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
@@ -778,29 +1261,32 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                         onChange={lang => updateBlock(block.id, b => (b.type === 'code' ? { ...b, language: lang } : b), true)}
                         icon={<Code2 className="h-3.5 w-3.5 text-accent" />}
                       />
-                      <button type="button" onClick={() => removeBlockAnimated(block.id)} className="nf-icon-btn h-6 w-6" aria-label="Remove code block">
+                      <button type="button" onClick={() => requestRemoveBlock(block)} className="nf-icon-btn h-6 w-6" aria-label="Remove code block">
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
                     <textarea
+                      ref={el => {
+                        if (el) blockFocusRefs.current.set(block.id, el);
+                        else blockFocusRefs.current.delete(block.id);
+                      }}
                       value={block.code}
+                      onFocus={() => recordNonTextFocus(block.id)}
                       onChange={e => {
                         const val = e.target.value;
                         updateBlock(block.id, b => (b.type === 'code' ? { ...b, code: val } : b));
                       }}
-                      rows={Math.max(4, block.code.split('\n').length + 1)}
+                      rows={Math.max(3, block.code.split('\n').length + 1)}
                       spellCheck={false}
                       placeholder="// Paste or write code…"
                       className="w-full resize-y bg-transparent p-3 font-mono text-[13.5px] leading-relaxed text-ink focus:outline-none"
                     />
                   </div>
                 );
-              }
-
-              if (block.type === 'photo') {
+              } else if (block.type === 'photo') {
                 const resolved = resolveFileUrl(block.url);
-                return (
-                  <div key={block.id} data-block-id={block.id} className="nf-card overflow-hidden">
+                rendered = (
+                  <div data-block-id={block.id} onClick={() => recordNonTextFocus(block.id)} className="nf-card overflow-hidden">
                     {resolved && (
                       <div className="relative">
                         <button
@@ -813,7 +1299,10 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                         </button>
                         <button
                           type="button"
-                          onClick={() => removeBlockAnimated(block.id)}
+                          onClick={e => {
+                            e.stopPropagation();
+                            requestRemoveBlock(block);
+                          }}
                           aria-label="Remove photo"
                           className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-md bg-black/55 text-white backdrop-blur-sm transition-colors hover:bg-black/75"
                         >
@@ -824,6 +1313,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                     <input
                       type="text"
                       value={block.caption}
+                      onFocus={() => recordNonTextFocus(block.id)}
                       onChange={e => {
                         const cap = e.target.value;
                         updateBlock(block.id, b => (b.type === 'photo' ? { ...b, caption: cap } : b));
@@ -833,12 +1323,14 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                     />
                   </div>
                 );
-              }
-
-              if (block.type === 'file') {
+              } else if (block.type === 'file') {
                 const resolved = resolveFileUrl(block.url);
-                return (
-                  <div key={block.id} data-block-id={block.id} className="nf-card flex items-center justify-between gap-3 p-3">
+                rendered = (
+                  <div
+                    data-block-id={block.id}
+                    onClick={() => recordNonTextFocus(block.id)}
+                    className="nf-card flex items-center justify-between gap-3 p-3"
+                  >
                     <div className="flex min-w-0 items-center gap-3">
                       <div className="nf-tile h-10 w-10">
                         <FileText className="h-5 w-5" />
@@ -852,7 +1344,15 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                       <a href={resolved} target="_blank" rel="noopener noreferrer" download={block.filename} className="nf-icon-btn" title="Download file">
                         <Download className="h-4 w-4" />
                       </a>
-                      <button type="button" onClick={() => removeBlockAnimated(block.id)} className="nf-icon-btn" aria-label="Remove attachment">
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          requestRemoveBlock(block);
+                        }}
+                        className="nf-icon-btn"
+                        aria-label="Remove attachment"
+                      >
                         <X className="h-4 w-4" />
                       </button>
                     </div>
@@ -860,7 +1360,12 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                 );
               }
 
-              return null;
+              return (
+                <Fragment key={block.id}>
+                  {rendered}
+                  {showSlotAfter && <InsertTextSlot onInsert={() => handleInsertTextBetween(blockIndex)} />}
+                </Fragment>
+              );
             })}
           </div>
         </div>
@@ -868,46 +1373,78 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
 
       {/* Floating glass format & block bar */}
       <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3 pb-[env(safe-area-inset-bottom)] md:bottom-4">
-        <div className="nf-glass nf-sheen nf-rise-in nf-no-scrollbar pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl px-1.5 py-1.5">
-          <ToolbarButton label="Heading" onClick={() => applyMarkdownSnippet('## ')}>
-            <Heading2 className="h-4 w-4" />
-          </ToolbarButton>
-          <ToolbarButton label="Bold" onClick={() => applyMarkdownSnippet('**', '**')}>
-            <Bold className="h-4 w-4" />
-          </ToolbarButton>
-          <ToolbarButton label="Italic" onClick={() => applyMarkdownSnippet('*', '*')}>
-            <Italic className="h-4 w-4" />
-          </ToolbarButton>
-          <ToolbarButton label="Quote" onClick={() => applyMarkdownSnippet('> ')}>
-            <Quote className="h-4 w-4" />
-          </ToolbarButton>
+        <div className="nf-glass nf-sheen nf-rise-in pointer-events-auto flex max-w-full items-center rounded-xl p-1.5">
+          <div className="nf-no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
+            <ToolbarButton label="Heading" onClick={() => applyMarkdownSnippet('## ')}>
+              <Heading2 className="h-4 w-4" />
+            </ToolbarButton>
+            <ToolbarButton label="Bold" onClick={() => applyMarkdownSnippet('**', '**')}>
+              <Bold className="h-4 w-4" />
+            </ToolbarButton>
+            <ToolbarButton label="Italic" onClick={() => applyMarkdownSnippet('*', '*')}>
+              <Italic className="h-4 w-4" />
+            </ToolbarButton>
+            <ToolbarButton label="Quote" onClick={() => applyMarkdownSnippet('> ')}>
+              <Quote className="h-4 w-4" />
+            </ToolbarButton>
+
+            <span className="mx-1 h-5 w-px shrink-0" style={{ backgroundColor: 'var(--border-strong)' }} />
+
+            <ToolbarButton
+              wide
+              label="Checklist"
+              onClick={() => insertBlock({ id: makeId(), type: 'checklist', items: [{ id: makeId(), text: '', checked: false }] })}
+            >
+              <CheckSquare className="h-4 w-4 text-accent" />
+              <span>Checklist</span>
+            </ToolbarButton>
+            <ToolbarButton wide label="Bullets" onClick={() => insertBlock({ id: makeId(), type: 'bullet', items: [{ id: makeId(), text: '' }] })}>
+              <List className="h-4 w-4 text-accent" />
+              <span className="hidden sm:inline">Bullets</span>
+            </ToolbarButton>
+            <ToolbarButton wide label="Code" onClick={() => insertBlock({ id: makeId(), type: 'code', code: '', language: 'typescript' })}>
+              <Code2 className="h-4 w-4 text-accent" />
+              <span className="hidden sm:inline">Code</span>
+            </ToolbarButton>
+            <ToolbarButton
+              wide
+              label="Photo"
+              disabled={uploading}
+              onClick={() => {
+                captureUploadAnchor();
+                photoInputRef.current?.click();
+              }}
+            >
+              {uploading ? <Loader2 className="h-4 w-4 animate-spin text-accent" /> : <ImageIcon className="h-4 w-4 text-accent" />}
+              <span className="hidden sm:inline">Photo</span>
+            </ToolbarButton>
+            <ToolbarButton
+              wide
+              label="File"
+              disabled={uploading}
+              onClick={() => {
+                captureUploadAnchor();
+                fileInputRef.current?.click();
+              }}
+            >
+              <Paperclip className="h-4 w-4 text-accent" />
+              <span className="hidden sm:inline">File</span>
+            </ToolbarButton>
+          </div>
 
           <span className="mx-1 h-5 w-px shrink-0" style={{ backgroundColor: 'var(--border-strong)' }} />
 
-          <ToolbarButton
-            wide
-            label="Checklist"
-            onClick={() => addBlock({ id: makeId(), type: 'checklist', items: [{ id: makeId(), text: '', checked: false }] })}
+          <button
+            type="button"
+            onClick={handleHideKeyboard}
+            aria-label="Hide keyboard"
+            title="Hide keyboard"
+            className={`nf-icon-btn shrink-0 transition-opacity ${
+              hasEditorFocus ? 'text-ink opacity-100' : 'text-muted opacity-65 hover:opacity-100'
+            }`}
           >
-            <CheckSquare className="h-4 w-4 text-accent" />
-            <span>Checklist</span>
-          </ToolbarButton>
-          <ToolbarButton wide label="Bullets" onClick={() => addBlock({ id: makeId(), type: 'bullet', items: [{ id: makeId(), text: '' }] })}>
-            <List className="h-4 w-4 text-accent" />
-            <span className="hidden sm:inline">Bullets</span>
-          </ToolbarButton>
-          <ToolbarButton wide label="Code" onClick={() => addBlock({ id: makeId(), type: 'code', code: '', language: 'typescript' })}>
-            <Code2 className="h-4 w-4 text-accent" />
-            <span className="hidden sm:inline">Code</span>
-          </ToolbarButton>
-          <ToolbarButton wide label="Photo" disabled={uploading} onClick={() => photoInputRef.current?.click()}>
-            {uploading ? <Loader2 className="h-4 w-4 animate-spin text-accent" /> : <ImageIcon className="h-4 w-4 text-accent" />}
-            <span className="hidden sm:inline">Photo</span>
-          </ToolbarButton>
-          <ToolbarButton wide label="File" disabled={uploading} onClick={() => fileInputRef.current?.click()}>
-            <Paperclip className="h-4 w-4 text-accent" />
-            <span className="hidden sm:inline">File</span>
-          </ToolbarButton>
+            <KeyboardOff className="h-4 w-4" />
+          </button>
         </div>
       </div>
 
@@ -916,6 +1453,16 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
 
       {viewerStart !== null && viewerPhotos.length > 0 && (
         <PhotoViewer photos={viewerPhotos} initialIndex={viewerStart} onClose={() => setViewerStart(null)} />
+      )}
+
+      {pendingConfirm && (
+        <ConfirmDialog
+          title={pendingConfirm.title}
+          message={pendingConfirm.message}
+          confirmLabel={pendingConfirm.confirmLabel}
+          onConfirm={pendingConfirm.onConfirm}
+          onCancel={() => setPendingConfirm(null)}
+        />
       )}
     </div>
   );

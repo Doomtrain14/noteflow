@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Check, Cloud, CloudOff, KeyRound, Lock, LogOut, Monitor, Moon, Palette, RefreshCw, Server, Sun, Image as ImageIcon } from 'lucide-react';
 import { Reveal } from '../components/BubbleReveal';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ChoiceChips, Switch } from '../components/Controls';
 import { ServerPicker } from '../components/ServerPicker';
 import { useAuth } from '../context/AuthContext';
@@ -11,6 +12,14 @@ import { ACCENT_PRESETS } from '../utils/theme';
 
 interface SettingsViewProps {
   onRequestPinSetup: () => void;
+}
+
+interface PendingConfirm {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void | Promise<void>;
+  onCancel?: () => void;
 }
 
 function Section({
@@ -47,6 +56,7 @@ export function SettingsView({ onRequestPinSetup }: SettingsViewProps) {
 
   const [syncMsg, setSyncMsg] = useState('');
   const [syncing, setSyncing] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
 
   async function handleSync() {
     setSyncing(true);
@@ -56,9 +66,47 @@ export function SettingsView({ onRequestPinSetup }: SettingsViewProps) {
     window.setTimeout(() => setSyncMsg(''), 3500);
   }
 
-  function confirmServerSwitch(): boolean {
-    const pending = pendingOpsCount > 0 ? `\n\n${pendingOpsCount} unsynced change(s) on this device will be discarded.` : '';
-    return window.confirm(`Switching servers signs you out of ${serverLabel}.${pending}`);
+  function confirmServerSwitch(): Promise<boolean> {
+    const pending = pendingOpsCount > 0 ? ` ${pendingOpsCount} unsynced change(s) on this device will be discarded.` : '';
+    return new Promise(resolve => {
+      setPendingConfirm({
+        title: 'Switch server?',
+        message: `Switching servers signs you out of ${serverLabel}.${pending}`,
+        confirmLabel: 'Switch server',
+        onConfirm: () => {
+          setPendingConfirm(null);
+          resolve(true);
+        },
+        onCancel: () => {
+          setPendingConfirm(null);
+          resolve(false);
+        },
+      });
+    });
+  }
+
+  function requestSignOut() {
+    setPendingConfirm({
+      title: 'Sign out?',
+      message: 'Are you sure you want to sign out of NoteFlow?',
+      confirmLabel: 'Sign out',
+      onConfirm: () => {
+        setPendingConfirm(null);
+        logout();
+      },
+    });
+  }
+
+  function requestRemovePin() {
+    setPendingConfirm({
+      title: 'Remove Vault PIN?',
+      message: 'Locked notes will require setting a new PIN before locking again.',
+      confirmLabel: 'Remove PIN',
+      onConfirm: () => {
+        setPendingConfirm(null);
+        void removePinCode();
+      },
+    });
   }
 
   return (
@@ -73,7 +121,7 @@ export function SettingsView({ onRequestPinSetup }: SettingsViewProps) {
             <p className="truncate text-xs text-muted">{user?.email}</p>
           </div>
         </div>
-        <button type="button" onClick={logout} className="nf-btn nf-btn-danger nf-btn-sm">
+        <button type="button" onClick={requestSignOut} className="nf-btn nf-btn-danger nf-btn-sm">
           <LogOut className="h-4 w-4" /> Sign out
         </button>
       </Reveal>
@@ -127,7 +175,7 @@ export function SettingsView({ onRequestPinSetup }: SettingsViewProps) {
             <KeyRound className="h-4 w-4" /> {hasPinCode ? 'Change PIN' : 'Set PIN'}
           </button>
           {hasPinCode && (
-            <button type="button" onClick={() => void removePinCode()} className="nf-btn nf-btn-danger nf-btn-sm">
+            <button type="button" onClick={requestRemovePin} className="nf-btn nf-btn-danger nf-btn-sm">
               Remove PIN
             </button>
           )}
@@ -178,6 +226,19 @@ export function SettingsView({ onRequestPinSetup }: SettingsViewProps) {
       </Section>
 
       <p className="text-center text-xs text-muted">NoteFlow v{__APP_VERSION__}</p>
+
+      {pendingConfirm && (
+        <ConfirmDialog
+          title={pendingConfirm.title}
+          message={pendingConfirm.message}
+          confirmLabel={pendingConfirm.confirmLabel}
+          onConfirm={pendingConfirm.onConfirm}
+          onCancel={() => {
+            if (pendingConfirm.onCancel) pendingConfirm.onCancel();
+            else setPendingConfirm(null);
+          }}
+        />
+      )}
     </div>
   );
 }
