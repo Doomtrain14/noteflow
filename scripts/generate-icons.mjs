@@ -20,7 +20,7 @@ function compose({ art = mark, background = null, radius = 0, hairline = false, 
     ? `<rect width="64" height="64" rx="${radius}" fill="${background}"/>` +
       (hairline ? `<rect x=".35" y=".35" width="63.3" height="63.3" rx="${Math.max(0, radius - 0.35)}" fill="none" stroke="#0F131A" stroke-opacity=".08" stroke-width=".7"/>` : '')
     : '';
-  const tinted = fill ? `<g fill="${fill}">${art.replace(/fill="white"/g, '')}</g>` : art;
+  const tinted = fill ? `<g fill="${fill}" stroke="${fill}">${art.replace(/(fill|stroke)="white"/g, '')}</g>` : art;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024">${bg}<g transform="translate(32 32) scale(${scale}) translate(-32 -32)">${tinted}</g></svg>`;
 }
 
