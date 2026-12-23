@@ -58,7 +58,7 @@ export function ShareView({ token }: { token: string }) {
 
   return (
     <div className="min-h-screen bg-canvas px-4 py-8">
-      <div className="nf-glass nf-sheen nf-rise-in mx-auto max-w-[740px] rounded-xl p-6 sm:p-8 space-y-4">
+      <div className="nf-card nf-rise-in mx-auto max-w-[740px] rounded-2xl p-6 sm:p-8 space-y-4">
         <div className="flex items-center justify-between gap-2 border-b pb-4" style={{ borderColor: 'var(--border-subtle)' }}>
           <div className="flex items-center gap-2.5">
             <img src="/noteflow-icon.svg" alt="NoteFlow" className="h-9 w-9" />

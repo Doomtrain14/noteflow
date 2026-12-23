@@ -70,6 +70,8 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 export type NoteFlowTab = 'notes' | 'folders' | 'tags' | 'locked' | 'settings';
 export type SortOrder = 'updatedAt' | 'createdAt' | 'title';
 export type QuickFilter = 'all' | 'pinned' | 'checklists' | 'attachments' | 'trash';
+export type NotesLayout = 'list' | 'grid2' | 'grid3' | 'timeline';
+export type GroupBy = 'none' | 'folder' | 'tag' | 'month';
 export type ImageCompression = 'none' | '90' | '80' | '70';
 
 export interface User {
@@ -99,6 +101,9 @@ export interface Note {
   shareToken: string | null;
   shareCanEdit: boolean;
   deletedAt: string | null;
+  /** ISO-8601, '' when the server never reported one. */
   createdAt: string;
   updatedAt: string;
+  /** Last `updated` acknowledged by the server; base for offline conflict detection. */
+  serverUpdatedAt?: string;
 }

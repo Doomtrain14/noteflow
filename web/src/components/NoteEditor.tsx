@@ -35,7 +35,8 @@ import { useNotes } from '../context/NotesContext';
 import { useTheme } from '../context/ThemeContext';
 import { resolveFileUrl } from '../lib/pocketbase';
 import type { Block, FileBlock, Note, NoteColor, PhotoBlock, TextBlock } from '../types';
-import { formatFileSize, formatRelativeTime, renderMarkdownHtml } from '../utils/markdown';
+import { formatRelativeTime } from '../utils/dates';
+import { formatFileSize, renderMarkdownHtml } from '../utils/markdown';
 import { NOTE_TINTS, getNoteTintStyle } from '../utils/theme';
 import { Checkbox, Select, Switch } from './Controls';
 
@@ -292,12 +293,15 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
   const shareUrl = note.shareToken ? `${window.location.origin}/share/${note.shareToken}` : '';
   const folderOptions = [{ value: '', label: 'Unfiled' }, ...sections.map(s => ({ value: s.id, label: s.name }))];
 
+  const updatedLabel = formatRelativeTime(note.updatedAt);
   const statusLabel =
     syncStatus === 'syncing'
       ? 'Saving…'
       : syncStatus === 'offline'
         ? `Offline${pendingOpsCount > 0 ? ` · ${pendingOpsCount} queued` : ''}`
-        : `Saved · ${formatRelativeTime(note.updatedAt)}`;
+        : updatedLabel
+          ? `Saved · ${updatedLabel}`
+          : 'Saved';
 
   return (
     <div

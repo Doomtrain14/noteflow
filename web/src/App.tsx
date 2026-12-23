@@ -1,13 +1,38 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowDownUp, CheckSquare, CloudOff, FilePlus2, Paperclip, Pin, Plus, Search, StickyNote, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  ArrowDownAZ,
+  ArrowUpDown,
+  CalendarClock,
+  CalendarDays,
+  CheckSquare,
+  Clock3,
+  CloudOff,
+  FilePlus2,
+  Folder,
+  GitCommitVertical,
+  Grid3x3,
+  Hash,
+  LayoutGrid,
+  ListX,
+  Paperclip,
+  Pin,
+  Plus,
+  Rows3,
+  Search,
+  StickyNote,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { DropdownMenu } from './components/Controls';
 import { DesktopNavRail, FloatingNavBar } from './components/FloatingNavBar';
-import { NoteCard } from './components/NoteCard';
+import { Collapsible } from './components/Collapsible';
+import { NotesList } from './components/NotesList';
 import { NoteEditor } from './components/NoteEditor';
 import { PinModal } from './components/PinModal';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotesProvider, useNotes } from './context/NotesContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
-import type { NoteFlowTab, QuickFilter, SortOrder } from './types';
+import type { GroupBy, NoteFlowTab, NotesLayout, QuickFilter, SortOrder } from './types';
 import { AuthScreen } from './views/AuthScreen';
 import { FoldersView } from './views/FoldersView';
 import { LockedView } from './views/LockedView';
@@ -15,15 +40,60 @@ import { SettingsView } from './views/SettingsView';
 import { ShareView } from './views/ShareView';
 import { TagsView } from './views/TagsView';
 
-const SORT_LABELS: Record<SortOrder, string> = { updatedAt: 'Updated', createdAt: 'Created', title: 'Title' };
-const NEXT_SORT: Record<SortOrder, SortOrder> = { updatedAt: 'createdAt', createdAt: 'title', title: 'updatedAt' };
+const LAYOUT_OPTIONS: { value: NotesLayout; label: string; Icon: typeof Rows3 }[] = [
+  { value: 'list', label: 'List', Icon: Rows3 },
+  { value: 'grid2', label: 'Grid · 2 columns', Icon: LayoutGrid },
+  { value: 'grid3', label: 'Grid · 3 columns', Icon: Grid3x3 },
+  { value: 'timeline', label: 'Timeline', Icon: GitCommitVertical },
+];
+
+const GROUP_OPTIONS: { value: GroupBy; label: string; Icon: typeof Rows3 }[] = [
+  { value: 'none', label: 'No grouping', Icon: ListX },
+  { value: 'folder', label: 'Folder', Icon: Folder },
+  { value: 'tag', label: 'Tag', Icon: Hash },
+  { value: 'month', label: 'Month', Icon: CalendarDays },
+];
+
+const SORT_OPTIONS: { value: SortOrder; label: string; Icon: typeof Rows3 }[] = [
+  { value: 'updatedAt', label: 'Last updated', Icon: Clock3 },
+  { value: 'createdAt', label: 'Date created', Icon: CalendarClock },
+  { value: 'title', label: 'Title', Icon: ArrowDownAZ },
+];
+
+// List pane width on tablet/desktop; the editor takes the rest.
+const PANE_WIDTH: Record<NotesLayout, number> = { list: 360, timeline: 360, grid2: 480, grid3: 600 };
+
+const SCROLL_INTENT_PX = 40;
+
+function usePersistentChoice<T extends string>(key: string, allowed: readonly T[], fallback: T): [T, (v: T) => void] {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const stored = localStorage.getItem(key) as T | null;
+      if (stored && allowed.includes(stored)) return stored;
+    } catch {
+      // ignore storage errors
+    }
+    return fallback;
+  });
+  const update = useCallback(
+    (next: T) => {
+      setValue(next);
+      try {
+        localStorage.setItem(key, next);
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [key]
+  );
+  return [value, update];
+}
 
 function NoteFlowShell() {
   const { user, pinCodeLength, pinUnlocked, unlockWithPin, setPinCode } = useAuth();
   const {
     filteredNotes,
     sections,
-    notes,
     trashedNotes,
     lockedNotes,
     activeNote,
@@ -31,6 +101,7 @@ function NoteFlowShell() {
     isLoading,
     isOffline,
     pendingOpsCount,
+    syncStatus,
     searchQuery,
     quickFilter,
     sortOrder,
@@ -46,15 +117,43 @@ function NoteFlowShell() {
     restoreNote,
     permanentlyDeleteNote,
     emptyTrash,
+    syncNow,
   } = useNotes();
   const { resolvedDark } = useTheme();
 
   const [activeTab, setActiveTab] = useState<NoteFlowTab>('notes');
+  const [layout, setLayout] = usePersistentChoice<NotesLayout>('nf_notes_layout', ['list', 'grid2', 'grid3', 'timeline'], 'list');
+  const [groupBy, setGroupBy] = usePersistentChoice<GroupBy>('nf_notes_group', ['none', 'folder', 'tag', 'month'], 'none');
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [navMinimized, setNavMinimized] = useState(false);
+  const [headerCollapsed, setHeaderCollapsed] = useState(false);
   const [mobileEditing, setMobileEditing] = useState(false);
   const [pinModal, setPinModal] = useState<{ mode: 'unlock' | 'setup'; afterSuccess?: () => void } | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const lastScrollTop = useRef(0);
   const scrollAccum = useRef(0);
+  const headerCollapsedRef = useRef(false);
+  const settleUntil = useRef(0);
+  const settleTimer = useRef(0);
+
+  const setHeaderCollapsedSettled = useCallback((next: boolean) => {
+    if (headerCollapsedRef.current === next) return;
+    headerCollapsedRef.current = next;
+    setHeaderCollapsed(next);
+    scrollAccum.current = 0;
+    // The list grows/shrinks while the header animates; ignore the scroll jitter that causes.
+    settleUntil.current = performance.now() + 420;
+    window.clearTimeout(settleTimer.current);
+    settleTimer.current = window.setTimeout(() => {
+      // Reaching the top during the settle window produced no further scroll events.
+      const el = scrollRef.current;
+      if (headerCollapsedRef.current && el && el.scrollTop <= 2) {
+        headerCollapsedRef.current = false;
+        setHeaderCollapsed(false);
+        setNavMinimized(false);
+      }
+    }, 440);
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -70,8 +169,29 @@ function NoteFlowShell() {
 
   useEffect(() => {
     setNavMinimized(false);
+    setHeaderCollapsedSettled(false);
     scrollAccum.current = 0;
-  }, [activeTab]);
+    lastScrollTop.current = 0;
+  }, [activeTab, setHeaderCollapsedSettled]);
+
+  // A new session (sign-in or server switch) always starts on the notes list.
+  const userId = user?.id ?? null;
+  useEffect(() => {
+    setActiveTab('notes');
+    setMobileEditing(false);
+  }, [userId]);
+
+  // On phones, trashing the open note returns to the list instead of an empty editor pane.
+  const editingGone = !activeNote || !!activeNote.deletedAt;
+  useEffect(() => {
+    if (editingGone) setMobileEditing(false);
+  }, [editingGone]);
+
+  // If the results no longer scroll, a collapsed header could never be expanded again.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && el.scrollHeight <= el.clientHeight + 4) setHeaderCollapsedSettled(false);
+  }, [filteredNotes.length, layout, groupBy, quickFilter, collapsedGroups, setHeaderCollapsedSettled]);
 
   if (!user) return <AuthScreen />;
 
@@ -93,29 +213,50 @@ function NoteFlowShell() {
     setMobileEditing(false);
   }
 
-  // Reddit-style: scrolling down collapses the glass bar, scrolling up restores it.
+  function toggleGroup(key: string) {
+    setCollapsedGroups(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  // Scrolling into the list (≥ 40px) collapses the header to [+] · search · sort and minimizes the
+  // phone tab bar; scrolling back ≥ 40px or reaching the top restores both.
   function handleListScroll(e: React.UIEvent<HTMLDivElement>) {
-    const top = e.currentTarget.scrollTop;
+    const el = e.currentTarget;
+    const top = el.scrollTop;
     const delta = top - lastScrollTop.current;
     lastScrollTop.current = top;
-    if (top < 24) {
+    if (performance.now() < settleUntil.current) return;
+    if (top <= 2) {
       scrollAccum.current = 0;
       setNavMinimized(false);
+      setHeaderCollapsedSettled(false);
       return;
     }
+    if (delta === 0) return;
     if (delta > 0 !== scrollAccum.current > 0) scrollAccum.current = 0;
     scrollAccum.current += delta;
-    if (scrollAccum.current > 42) {
+    if (scrollAccum.current >= SCROLL_INTENT_PX) {
+      scrollAccum.current = 0;
       setNavMinimized(true);
+      if (activeTab === 'notes' && el.scrollHeight - el.clientHeight > 220) setHeaderCollapsedSettled(true);
+    } else if (scrollAccum.current <= -SCROLL_INTENT_PX) {
       scrollAccum.current = 0;
-    } else if (scrollAccum.current < -42) {
       setNavMinimized(false);
-      scrollAccum.current = 0;
+      setHeaderCollapsedSettled(false);
     }
   }
 
   const activeSection = sections.find(s => s.id === activeSectionId);
   const lockedBadge = lockedNotes.length > 0 && !pinUnlocked ? lockedNotes.length : 0;
+  const isNotes = activeTab === 'notes';
+  const collapsed = isNotes && headerCollapsed;
+  const currentLayout = LAYOUT_OPTIONS.find(o => o.value === layout) ?? LAYOUT_OPTIONS[0];
+  const LayoutIcon = currentLayout.Icon;
+  const paneWidth = isNotes ? PANE_WIDTH[layout] : 360;
 
   const filterChips: { id: QuickFilter; label: string; Icon?: typeof Pin }[] = [
     { id: 'all', label: 'All' },
@@ -134,12 +275,30 @@ function NoteFlowShell() {
   };
 
   const tabSubtitle: Partial<Record<NoteFlowTab, string>> = {
-    notes: `${filteredNotes.length} of ${quickFilter === 'trash' ? trashedNotes.length : notes.length} notes`,
+    notes: `${filteredNotes.length} ${filteredNotes.length === 1 ? 'note' : 'notes'}`,
     folders: `${sections.length} folders`,
     locked: `${lockedNotes.length} protected`,
   };
 
-  const showFab = !mobileEditing && activeTab !== 'settings';
+  const titleBlock = (
+    <div key={tabTitle[activeTab]} className="nf-view-in min-w-0">
+      <h1 className="truncate text-[28px] font-bold leading-tight tracking-[-0.03em] text-ink">{tabTitle[activeTab]}</h1>
+      {tabSubtitle[activeTab] && <p className="mt-0.5 text-[13px] font-medium text-muted">{tabSubtitle[activeTab]}</p>}
+    </div>
+  );
+
+  const syncChip = (isOffline || pendingOpsCount > 0) && (
+    <button
+      type="button"
+      onClick={() => void syncNow()}
+      title="Sync now"
+      className="nf-chip nf-rise-in h-8 px-2.5 text-xs"
+      style={{ background: 'color-mix(in srgb, var(--warning) 15%, transparent)', color: 'var(--warning)' }}
+    >
+      <CloudOff className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-pulse' : ''}`} />
+      {pendingOpsCount > 0 ? `${pendingOpsCount} pending` : 'Offline'}
+    </button>
+  );
 
   return (
     <div className="flex h-[100dvh] w-screen overflow-hidden bg-canvas text-ink">
@@ -150,66 +309,73 @@ function NoteFlowShell() {
           activeTab === 'settings'
             ? 'flex-1'
             : mobileEditing
-              ? 'hidden md:flex md:w-[360px] md:shrink-0 md:border-r lg:w-[390px]'
-              : 'flex-1 md:w-[360px] md:flex-none md:shrink-0 md:border-r lg:w-[390px]'
+              ? 'nf-list-pane hidden md:flex md:flex-none md:border-r'
+              : 'nf-list-pane flex-1 md:flex-none md:border-r'
         }`}
-        style={{ borderColor: 'var(--border-subtle)' }}
+        style={{ borderColor: 'var(--border-subtle)', '--list-pane-w': `${paneWidth}px` } as CSSProperties}
       >
-        <header className="shrink-0 px-4 pb-3 pt-[max(16px,env(safe-area-inset-top))]">
-          <div className="flex items-end justify-between gap-2">
-            <div key={tabTitle[activeTab]} className="nf-view-in min-w-0">
-              <h1 className="truncate text-[26px] font-bold leading-tight tracking-[-0.03em] text-ink">{tabTitle[activeTab]}</h1>
-              {(activeSection || activeTag) && activeTab === 'notes' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveSectionId(null);
-                    setActiveTag(null);
-                  }}
-                  className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline"
-                >
-                  Clear filter <X className="h-3 w-3" />
-                </button>
-              ) : (
-                tabSubtitle[activeTab] && <p className="mt-0.5 text-xs font-medium text-muted">{tabSubtitle[activeTab]}</p>
-              )}
-            </div>
+        {isNotes ? (
+          <header className="nf-notes-header shrink-0 pb-3 pt-[max(14px,env(safe-area-inset-top))]" data-collapsed={collapsed}>
+            <Collapsible open={!collapsed} slide>
+              <div className="flex items-end justify-between gap-2 px-4 pb-3">
+                {titleBlock}
+                <div className="flex shrink-0 items-center gap-1.5 pb-0.5">
+                  {syncChip}
+                  <DropdownMenu
+                    ariaLabel="Layout and grouping"
+                    title="Layout and grouping"
+                    align="end"
+                    minWidth={220}
+                    triggerClassName="nf-square-btn nf-square-btn-sm"
+                    sections={[
+                      {
+                        title: 'Layout',
+                        items: LAYOUT_OPTIONS.map(o => ({
+                          id: `layout-${o.value}`,
+                          label: o.label,
+                          icon: <o.Icon className="h-[18px] w-[18px]" />,
+                          checked: layout === o.value,
+                          onSelect: () => setLayout(o.value),
+                        })),
+                      },
+                      {
+                        title: 'Group by',
+                        items: GROUP_OPTIONS.map(o => ({
+                          id: `group-${o.value}`,
+                          label: o.label,
+                          icon: <o.Icon className="h-[18px] w-[18px]" />,
+                          checked: groupBy === o.value,
+                          onSelect: () => setGroupBy(o.value),
+                        })),
+                      },
+                    ]}
+                  >
+                    <LayoutIcon key={layout} className="nf-rise-in h-[18px] w-[18px]" />
+                  </DropdownMenu>
+                </div>
+              </div>
+            </Collapsible>
 
-            <div className="flex items-center gap-1.5 pb-0.5">
-              {(isOffline || pendingOpsCount > 0) && (
-                <span className="nf-chip nf-rise-in h-7" style={{ background: 'color-mix(in srgb, var(--warning) 15%, transparent)', color: 'var(--warning)' }}>
-                  <CloudOff className="h-3 w-3" />
-                  {pendingOpsCount > 0 ? pendingOpsCount : 'Offline'}
-                </span>
-              )}
-              {activeTab === 'notes' && (
-                <button
-                  type="button"
-                  onClick={() => setSortOrder(NEXT_SORT[sortOrder])}
-                  title="Change sort order"
-                  className="nf-chip h-7 px-2.5 text-xs transition-colors hover:text-ink"
-                  style={{ border: '1px solid var(--border-subtle)' }}
-                >
-                  <ArrowDownUp className="h-3.5 w-3.5" />
-                  <span key={sortOrder} className="nf-view-in">
-                    {SORT_LABELS[sortOrder]}
-                  </span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {activeTab === 'notes' && (
-            <div className="mt-3 space-y-2.5">
-              <div className="relative">
+            <div className="flex items-center gap-2 px-4">
+              <button
+                type="button"
+                onClick={() => void handleQuickCreate()}
+                aria-label="New note"
+                title="New note (Ctrl+N)"
+                className="nf-btn nf-btn-primary h-11 w-11 shrink-0 rounded-[12px] p-0"
+              >
+                <Plus className="h-[22px] w-[22px]" strokeWidth={2.4} />
+              </button>
+              <div className="relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
                 <input
                   type="text"
                   inputMode="search"
+                  aria-label="Search notes"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="Search notes, checklists, tags…"
-                  className="nf-input h-10 w-full pl-9 pr-9 text-sm"
+                  placeholder="Search notes…"
+                  className="nf-input h-11 w-full rounded-[12px] pl-9 pr-9 text-sm"
                 />
                 {searchQuery && (
                   <button
@@ -222,8 +388,43 @@ function NoteFlowShell() {
                   </button>
                 )}
               </div>
+              <DropdownMenu
+                ariaLabel="Sort notes"
+                title="Sort notes"
+                align="end"
+                triggerClassName="nf-square-btn"
+                sections={[
+                  {
+                    title: 'Sort by',
+                    items: SORT_OPTIONS.map(o => ({
+                      id: o.value,
+                      label: o.label,
+                      icon: <o.Icon className="h-[18px] w-[18px]" />,
+                      checked: sortOrder === o.value,
+                      onSelect: () => setSortOrder(o.value),
+                    })),
+                  },
+                ]}
+              >
+                <ArrowUpDown className="h-[18px] w-[18px]" />
+              </DropdownMenu>
+            </div>
 
-              <div className="nf-no-scrollbar -mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-0.5">
+            <Collapsible open={!collapsed} slide>
+              <div className="nf-no-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 pt-3">
+                {(activeSection || activeTag) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSectionId(null);
+                      setActiveTag(null);
+                    }}
+                    className="nf-filter-chip nf-rise-in"
+                    style={{ color: 'var(--accent)', borderColor: 'var(--accent-ring)' }}
+                  >
+                    <X className="h-3.5 w-3.5" /> Clear filter
+                  </button>
+                )}
                 {filterChips.map(({ id, label, Icon }) => {
                   const active = quickFilter === id;
                   return (
@@ -231,12 +432,9 @@ function NoteFlowShell() {
                       key={id}
                       type="button"
                       onClick={() => setQuickFilter(id)}
-                      className="nf-btn h-8 shrink-0 rounded-sm px-3 text-xs"
-                      style={{
-                        backgroundColor: active ? 'var(--accent)' : 'var(--bg-elevated)',
-                        color: active ? '#FFFFFF' : 'var(--muted)',
-                        border: `1px solid ${active ? 'transparent' : 'var(--border-subtle)'}`,
-                      }}
+                      aria-pressed={active}
+                      data-selected={active}
+                      className="nf-filter-chip"
                     >
                       {Icon && <Icon className="h-3.5 w-3.5" />}
                       {label}
@@ -244,14 +442,16 @@ function NoteFlowShell() {
                   );
                 })}
               </div>
-            </div>
-          )}
-        </header>
+            </Collapsible>
+          </header>
+        ) : (
+          <header className="shrink-0 px-4 pb-3 pt-[max(16px,env(safe-area-inset-top))]">{titleBlock}</header>
+        )}
 
-        <div onScroll={handleListScroll} className="flex-1 overflow-y-auto px-4 pb-32 md:pb-6">
+        <div ref={scrollRef} onScroll={handleListScroll} className="flex-1 overflow-y-auto px-4 pb-32 pt-1 md:pb-6">
           <div key={activeTab} className="nf-view-in">
-            {activeTab === 'notes' && (
-              <div className="space-y-2.5">
+            {isNotes && (
+              <div className="space-y-2.5 pt-1">
                 {quickFilter === 'trash' && trashedNotes.length > 0 && (
                   <div className="nf-card flex items-center justify-between p-3 text-xs">
                     <span className="text-muted">Trash empties automatically after 30 days.</span>
@@ -264,44 +464,49 @@ function NoteFlowShell() {
                 {isLoading && filteredNotes.length === 0 ? (
                   <div className="space-y-2.5">
                     {[1, 2, 3].map(n => (
-                      <div key={n} className="h-24 animate-pulse rounded-lg bg-elevated" />
+                      <div key={n} className="h-24 animate-pulse rounded-xl bg-elevated" />
                     ))}
                   </div>
                 ) : filteredNotes.length === 0 ? (
                   <div className="nf-card flex flex-col items-center gap-2.5 p-8 text-center">
-                    <span className="nf-tile h-12 w-12 rounded-lg">
+                    <span className="nf-tile h-12 w-12 rounded-xl">
                       <StickyNote className="h-6 w-6" />
                     </span>
-                    <h3 className="text-base font-semibold text-ink">{quickFilter === 'trash' ? 'Trash is empty' : 'No notes here yet'}</h3>
+                    <h3 className="text-base font-semibold text-ink">
+                      {quickFilter === 'trash' ? 'Trash is empty' : searchQuery ? 'No matching notes' : 'No notes here yet'}
+                    </h3>
                     <p className="max-w-[240px] text-xs text-muted">
                       {quickFilter === 'trash'
                         ? 'Deleted notes stay here for 30 days.'
                         : 'Tap + to capture a quick thought, checklist, or markdown note.'}
                     </p>
                     {quickFilter !== 'trash' && (
-                      <button type="button" onClick={() => void handleQuickCreate()} className="nf-btn nf-btn-primary mt-1 h-9 px-4 text-xs">
+                      <button type="button" onClick={() => void handleQuickCreate()} className="nf-btn nf-btn-primary nf-btn-sm mt-1">
                         <Plus className="h-4 w-4" /> New note
                       </button>
                     )}
                   </div>
                 ) : (
-                  filteredNotes.map((note, i) => (
-                    <div key={note.id} className="nf-view-in" style={{ animationDelay: `${Math.min(i, 8) * 28}ms` }}>
-                      <NoteCard
-                        note={note}
-                        section={sections.find(s => s.id === note.sectionId)}
-                        selected={note.id === activeNoteId}
-                        dark={resolvedDark}
-                        vaultUnlocked={pinUnlocked}
-                        isTrash={quickFilter === 'trash'}
-                        onSelect={() => {
-                          if (quickFilter !== 'trash') handleSelectNote(note.id);
-                        }}
-                        onRestore={() => restoreNote(note.id)}
-                        onPermanentDelete={() => void permanentlyDeleteNote(note.id)}
-                      />
-                    </div>
-                  ))
+                  <div key={`${layout}-${groupBy}`} className="nf-fade-in">
+                    <NotesList
+                      notes={filteredNotes}
+                      layout={layout}
+                      groupBy={groupBy}
+                      sortOrder={sortOrder}
+                      sections={sections}
+                      activeNoteId={activeNoteId}
+                      dark={resolvedDark}
+                      vaultUnlocked={pinUnlocked}
+                      isTrash={quickFilter === 'trash'}
+                      collapsedGroups={collapsedGroups}
+                      onToggleGroup={toggleGroup}
+                      onSelect={id => {
+                        if (quickFilter !== 'trash') handleSelectNote(id);
+                      }}
+                      onRestore={id => restoreNote(id)}
+                      onPermanentDelete={id => void permanentlyDeleteNote(id)}
+                    />
+                  </div>
                 )}
               </div>
             )}
@@ -355,12 +560,12 @@ function NoteFlowShell() {
             </div>
           ) : (
             <div className="nf-view-in flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-              <div className="nf-tile h-16 w-16 rounded-xl">
+              <div className="nf-tile h-16 w-16 rounded-2xl">
                 <FilePlus2 className="h-8 w-8" />
               </div>
               <h2 className="text-xl font-bold tracking-[-0.02em] text-ink">Capture anything instantly</h2>
               <p className="max-w-[320px] text-sm text-muted">Pick a note on the left or start a fresh markdown note, checklist, or photo collection.</p>
-              <button type="button" onClick={() => void handleQuickCreate()} className="nf-btn nf-btn-primary mt-1 h-10 px-5 text-sm">
+              <button type="button" onClick={() => void handleQuickCreate()} className="nf-btn nf-btn-primary mt-1 px-5">
                 <Plus className="h-4 w-4" /> New note
                 <kbd className="ml-1 rounded-xs bg-white/20 px-1.5 py-0.5 text-[10px] font-semibold">Ctrl N</kbd>
               </button>
@@ -368,18 +573,6 @@ function NoteFlowShell() {
           )}
         </section>
       )}
-
-      <button
-        type="button"
-        onClick={() => void handleQuickCreate({ locked: activeTab === 'locked' && pinUnlocked })}
-        aria-label="New note"
-        data-hidden={!showFab}
-        tabIndex={showFab ? 0 : -1}
-        className="nf-fab nf-btn nf-btn-primary md:hidden"
-        style={{ bottom: `calc(max(10px, env(safe-area-inset-bottom)) + ${navMinimized ? 62 : 76}px)` }}
-      >
-        <Plus className="h-6 w-6" strokeWidth={2.6} />
-      </button>
 
       <FloatingNavBar
         activeTab={activeTab}

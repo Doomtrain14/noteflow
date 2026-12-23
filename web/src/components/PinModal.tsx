@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Delete, Lock, ShieldCheck, X } from 'lucide-react';
-import { Segmented } from './Controls';
+import { ChoiceChips } from './Controls';
 
 interface PinModalProps {
   mode: 'unlock' | 'setup';
@@ -83,7 +83,7 @@ export function PinModal({ mode, expectedLength = 4, title, subtitle, onSubmit, 
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="nf-glass nf-sheen nf-rise-in relative w-full max-w-[340px] rounded-xl p-6 text-center">
+      <div className="nf-dialog nf-rise-in w-full max-w-[340px] rounded-[20px] p-6 text-center">
         <button type="button" onClick={onClose} aria-label="Close" className="nf-icon-btn absolute right-3 top-3">
           <X className="h-4 w-4" />
         </button>
@@ -96,9 +96,9 @@ export function PinModal({ mode, expectedLength = 4, title, subtitle, onSubmit, 
         <p className="mt-1 text-[13px] text-muted">{sub}</p>
 
         {mode === 'setup' && firstPin === null && (
-          <Segmented
+          <ChoiceChips
             ariaLabel="PIN length"
-            className="mx-auto mt-4 w-[180px]"
+            className="mt-4 justify-center"
             value={targetLen}
             onChange={v => {
               setTargetLen(v);
@@ -143,7 +143,7 @@ export function PinModal({ mode, expectedLength = 4, title, subtitle, onSubmit, 
               type="button"
               disabled={busy}
               onClick={() => void handleDigit(d)}
-              className="nf-btn nf-btn-secondary h-12 text-lg"
+              className="nf-btn nf-btn-secondary h-12 text-lg font-semibold"
             >
               {d}
             </button>
@@ -153,7 +153,7 @@ export function PinModal({ mode, expectedLength = 4, title, subtitle, onSubmit, 
             type="button"
             disabled={busy}
             onClick={() => void handleDigit('0')}
-            className="nf-btn nf-btn-secondary h-12 text-lg"
+            className="nf-btn nf-btn-secondary h-12 text-lg font-semibold"
           >
             0
           </button>

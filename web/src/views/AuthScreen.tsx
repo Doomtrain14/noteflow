@@ -1,11 +1,14 @@
-import { useState, type FormEvent } from 'react';
-import { CheckCircle2, ChevronDown, Eye, EyeOff, Loader2, Moon, Server, Sun } from 'lucide-react';
-import { Segmented } from '../components/Controls';
+import { useRef, useState, type FormEvent } from 'react';
+import { Eye, EyeOff, Info, Loader2, Moon, Sun } from 'lucide-react';
+import { AuthBackground } from '../components/AuthBackground';
+import { ChoiceChips } from '../components/Controls';
+import { ServerPicker, type ServerDraft } from '../components/ServerPicker';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { customServerConfig, effectiveServerUrl } from '../lib/serverConfig';
 
 export function AuthScreen() {
-  const { serverUrl, setServerUrl, login, register } = useAuth();
+  const { serverConfig, applyServerConfig, authNotice, clearAuthNotice, login, register } = useAuth();
   const { resolvedDark, setThemeMode } = useTheme();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -14,28 +17,31 @@ export function AuthScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
-  const [editingServer, setEditingServer] = useState(false);
-  const [serverDraft, setServerDraft] = useState(serverUrl);
-  const [serverStatus, setServerStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const serverDraft = useRef<ServerDraft>({ choice: serverConfig.mode, url: serverConfig.customUrl });
 
-  async function handleSaveServer(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      const res = await setServerUrl(serverDraft);
-      setServerStatus(res);
-      if (res.ok) setEditingServer(false);
-    } finally {
-      setBusy(false);
+  /** Signing in straight from the self-hosted field uses that address even without pressing Connect. */
+  function ensureServerApplied(): boolean {
+    const { choice, url } = serverDraft.current;
+    if (choice === 'cloud') {
+      if (serverConfig.mode !== 'cloud') applyServerConfig({ mode: 'cloud', customUrl: serverConfig.customUrl });
+      return true;
     }
+    if (!url.trim()) {
+      setError('Enter your self-hosted server address, or choose NoteFlow Cloud.');
+      return false;
+    }
+    const next = customServerConfig(url);
+    if (effectiveServerUrl(next) !== effectiveServerUrl(serverConfig)) applyServerConfig(next);
+    return true;
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
+    clearAuthNotice();
+    if (!ensureServerApplied()) return;
     setBusy(true);
     try {
       if (mode === 'login') await login(identifier, password);
@@ -48,72 +54,55 @@ export function AuthScreen() {
   }
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-canvas px-4 py-10">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0"
-        style={{
-          background:
-            'radial-gradient(circle at 18% 14%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 42%), radial-gradient(circle at 84% 82%, rgba(20, 184, 166, 0.16), transparent 46%)',
-        }}
-      />
+    <div className="relative flex min-h-[100dvh] flex-col items-center justify-center overflow-x-hidden bg-canvas px-4 py-10">
+      <AuthBackground />
 
       <button
         type="button"
         onClick={() => setThemeMode(resolvedDark ? 'light' : 'dark')}
         aria-label="Toggle theme"
-        className="nf-glass nf-icon-btn fixed right-4 top-4 z-10 h-10 w-10 rounded-lg text-ink"
+        className="nf-square-btn fixed right-4 top-[max(16px,env(safe-area-inset-top))] z-10"
       >
-        {resolvedDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+        {resolvedDark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
       </button>
 
-      <div className="nf-glass nf-sheen nf-rise-in relative z-10 w-full max-w-[400px] rounded-xl p-7">
+      <div className="nf-glass nf-rise-in relative z-10 w-full max-w-[400px] rounded-[20px] p-6 sm:p-7">
         <div className="flex flex-col items-center text-center">
-          <img src="/noteflow-icon.svg" alt="NoteFlow" className="h-[76px] w-[76px] drop-shadow-md" />
+          <div className="nf-logo-float">
+            <img
+              src="/noteflow-icon.svg"
+              alt="NoteFlow"
+              className="h-[88px] w-[88px] rounded-[22px]"
+              style={{ boxShadow: resolvedDark ? 'none' : '0 6px 18px -6px rgba(15, 19, 26, 0.22)' }}
+            />
+          </div>
           <h1 className="mt-4 text-[26px] font-bold tracking-[-0.03em] text-ink">NoteFlow</h1>
           <p className="mt-1 text-sm text-muted">Fast, private notes synced across iOS, Android &amp; Web.</p>
-
-          <button
-            type="button"
-            onClick={() => {
-              setServerDraft(serverUrl);
-              setEditingServer(s => !s);
-            }}
-            className="nf-chip mt-4 h-7 px-2.5 text-xs transition-colors hover:text-ink"
-          >
-            <Server className="h-3.5 w-3.5 text-accent" />
-            <span className="max-w-[220px] truncate">{serverUrl === '/' ? 'This server (default)' : serverUrl}</span>
-            <ChevronDown className="h-3.5 w-3.5 transition-transform" style={{ transform: editingServer ? 'rotate(180deg)' : 'none' }} />
-          </button>
         </div>
 
-        {editingServer && (
-          <form onSubmit={e => void handleSaveServer(e)} className="nf-view-in mt-4 space-y-2 rounded-lg bg-elevated p-3">
-            <label className="block text-xs font-semibold text-muted">PocketBase server URL</label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={serverDraft}
-                onChange={e => setServerDraft(e.target.value)}
-                placeholder="https://notes.yourdomain.com or /"
-                className="nf-input h-9 flex-1 bg-surface px-3 text-xs"
-              />
-              <button type="submit" disabled={busy} className="nf-btn nf-btn-primary h-9 px-3.5 text-xs">
-                Save
-              </button>
-            </div>
-            {serverStatus && (
-              <p className="flex items-center gap-1 text-xs font-medium" style={{ color: serverStatus.ok ? 'var(--success)' : 'var(--danger)' }}>
-                {serverStatus.ok && <CheckCircle2 className="h-3.5 w-3.5" />}
-                {serverStatus.message}
-              </p>
-            )}
-          </form>
+        <div className="mt-5">
+          <p className="mb-1.5 text-xs font-semibold text-muted">Server</p>
+          <ServerPicker
+            onDraftChange={draft => {
+              serverDraft.current = draft;
+            }}
+          />
+        </div>
+
+        {authNotice && (
+          <p
+            role="status"
+            className="nf-view-in mt-4 flex items-start gap-2 rounded-[10px] px-3 py-2 text-xs font-semibold"
+            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
+            <Info className="mt-px h-3.5 w-3.5 shrink-0" />
+            {authNotice}
+          </p>
         )}
 
-        <Segmented
+        <ChoiceChips
           ariaLabel="Authentication mode"
-          className="mt-6"
+          className="mt-5"
           value={mode}
           onChange={v => {
             setMode(v);
@@ -125,11 +114,14 @@ export function AuthScreen() {
           ]}
         />
 
-        <form key={mode} onSubmit={e => void handleSubmit(e)} className="nf-view-in mt-5 space-y-3.5">
+        <form key={mode} onSubmit={e => void handleSubmit(e)} className="nf-view-in mt-4 space-y-3.5">
           {mode === 'login' ? (
             <div>
-              <label className="mb-1 block text-xs font-semibold text-muted">Email or username</label>
+              <label htmlFor="nf-identifier" className="mb-1 block text-xs font-semibold text-muted">
+                Email or username
+              </label>
               <input
+                id="nf-identifier"
                 type="text"
                 required
                 autoComplete="username"
@@ -142,8 +134,11 @@ export function AuthScreen() {
           ) : (
             <>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-muted">Username</label>
+                <label htmlFor="nf-username" className="mb-1 block text-xs font-semibold text-muted">
+                  Username
+                </label>
                 <input
+                  id="nf-username"
                   type="text"
                   required
                   value={username}
@@ -153,8 +148,11 @@ export function AuthScreen() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-muted">Email</label>
+                <label htmlFor="nf-email" className="mb-1 block text-xs font-semibold text-muted">
+                  Email
+                </label>
                 <input
+                  id="nf-email"
                   type="email"
                   required
                   autoComplete="email"
@@ -168,9 +166,12 @@ export function AuthScreen() {
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-muted">Password</label>
+            <label htmlFor="nf-password" className="mb-1 block text-xs font-semibold text-muted">
+              Password
+            </label>
             <div className="relative">
               <input
+                id="nf-password"
                 type={showPass ? 'text' : 'password'}
                 required
                 minLength={8}
@@ -184,7 +185,7 @@ export function AuthScreen() {
                 type="button"
                 onClick={() => setShowPass(s => !s)}
                 aria-label={showPass ? 'Hide password' : 'Show password'}
-                className="nf-icon-btn absolute right-1.5 top-1/2 h-8 w-8 -translate-y-1/2"
+                className="nf-icon-btn absolute right-1 top-1/2 -translate-y-1/2"
               >
                 {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -193,14 +194,15 @@ export function AuthScreen() {
 
           {error && (
             <p
-              className="nf-view-in rounded-md px-3 py-2 text-xs font-semibold"
+              role="alert"
+              className="nf-view-in rounded-[10px] px-3 py-2 text-xs font-semibold"
               style={{ background: 'color-mix(in srgb, var(--danger) 12%, transparent)', color: 'var(--danger)' }}
             >
               {error}
             </p>
           )}
 
-          <button type="submit" disabled={busy} className="nf-btn nf-btn-primary mt-1 h-11 w-full text-sm">
+          <button type="submit" disabled={busy} className="nf-btn nf-btn-primary mt-1 w-full">
             {busy && <Loader2 className="h-4 w-4 animate-spin" />}
             {mode === 'login' ? 'Sign in' : 'Create account'}
           </button>

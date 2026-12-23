@@ -1,24 +1,25 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { ClientResponseError, type RecordModel } from 'pocketbase';
-import {
-  pb,
-  getSavedServerUrl,
-  saveServerUrl,
-  checkServerHealth,
-  resolveFileUrl,
-} from '../lib/pocketbase';
+import { pb, loadServerConfig, saveServerConfig, resolveFileUrl } from '../lib/pocketbase';
+import { effectiveServerUrl, serverDisplayLabel, type ServerConfig } from '../lib/serverConfig';
 import type { ImageCompression, User } from '../types';
 import { createPinRecord, pinLength, verifyPin } from '../utils/pin';
 
 interface AuthCtx {
   user: User | null;
-  serverUrl: string;
+  serverConfig: ServerConfig;
+  /** "NoteFlow Cloud" or the self-hosted host name. */
+  serverLabel: string;
+  /** Shown on the sign-in screen, e.g. after switching servers signed the user out. */
+  authNotice: string | null;
+  clearAuthNotice: () => void;
   hasPinCode: boolean;
   pinCodeLength: number | null;
   pinUnlocked: boolean;
   autoRelock: boolean;
   imageCompression: ImageCompression;
-  setServerUrl: (url: string) => Promise<{ ok: boolean; message: string }>;
+  /** Persists the server choice; switching to a different server while signed in signs out. */
+  applyServerConfig: (config: ServerConfig) => ServerConfig;
   login: (identifier: string, password: string) => Promise<void>;
   register: (username: string, email: string, password: string) => Promise<void>;
   logout: () => void;
@@ -60,7 +61,8 @@ function extractPbError(err: ClientResponseError): string {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [serverUrl, setServerUrlState] = useState<string>(getSavedServerUrl);
+  const [serverConfig, setServerConfigState] = useState<ServerConfig>(loadServerConfig);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(
     pb.authStore.isValid && pb.authStore.record ? toUser(pb.authStore.record) : null
   );
@@ -79,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!record) {
         setPinUnlocked(false);
       } else {
+        setAuthNotice(null);
         setAutoRelockState(Boolean(record.auto_relock));
         const ic = record.image_compression as string | undefined;
         if (ic === 'none' || ic === '90' || ic === '80' || ic === '70') setImageCompressionState(ic);
@@ -103,11 +106,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('visibilitychange', onHide);
   }, [autoRelock, pinUnlocked]);
 
-  async function setServerUrl(url: string) {
-    const check = await checkServerHealth(url);
-    const saved = saveServerUrl(url);
-    setServerUrlState(saved);
-    return check;
+  function applyServerConfig(config: ServerConfig): ServerConfig {
+    const before = effectiveServerUrl(serverConfig);
+    const saved = saveServerConfig(config);
+    setServerConfigState(saved);
+    if (pb.authStore.isValid && effectiveServerUrl(saved) !== before) {
+      pb.authStore.clear();
+      setAuthNotice(`Switched to ${serverDisplayLabel(saved)}. Sign in to continue.`);
+    }
+    return saved;
   }
 
   async function login(identifier: string, password: string) {
@@ -219,13 +226,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider
       value={{
         user,
-        serverUrl,
+        serverConfig,
+        serverLabel: serverDisplayLabel(serverConfig),
+        authNotice,
+        clearAuthNotice: () => setAuthNotice(null),
         hasPinCode: notesPinRecord !== null,
         pinCodeLength: notesPinRecord ? pinLength(notesPinRecord) : null,
         pinUnlocked,
         autoRelock,
         imageCompression,
-        setServerUrl,
+        applyServerConfig,
         login,
         register,
         logout,

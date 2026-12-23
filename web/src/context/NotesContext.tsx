@@ -1,9 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ClientResponseError, type RecordModel } from 'pocketbase';
+import type { RecordModel } from 'pocketbase';
 import { db, type QueuedOp } from '../lib/db';
 import { pb } from '../lib/pocketbase';
 import type { Block, FileBlock, Note, NoteColor, PhotoBlock, QuickFilter, Section, SortOrder } from '../types';
+import { isRemoteNewer, timestampMs, toIsoTimestamp } from '../utils/dates';
 import { extractPlainText, hasAttachments, hasChecklists } from '../utils/markdown';
+import { sortNotes } from '../utils/noteGrouping';
+import { classifyRequestError, retryDelayMs } from '../utils/sync';
 import { useAuth } from './AuthContext';
 
 interface NoteRecord extends RecordModel {
@@ -34,6 +37,9 @@ export interface NotePatch {
   isLocked?: boolean;
   sectionId?: string | null;
 }
+
+type SyncResult = { ok: boolean; message: string };
+type QueueInput = Omit<QueuedOp, 'id' | 'queuedAt'>;
 
 interface NotesCtx {
   notes: Note[];
@@ -75,7 +81,7 @@ interface NotesCtx {
   createSection: (name: string) => Promise<Section>;
   renameSection: (id: string, name: string) => void;
   deleteSection: (id: string) => Promise<void>;
-  syncNow: () => Promise<{ ok: boolean; message: string }>;
+  syncNow: () => Promise<SyncResult>;
 }
 
 const NotesContext = createContext<NotesCtx | null>(null);
@@ -98,6 +104,7 @@ function parseJsonArray<T>(v: unknown): T[] {
 }
 
 function mapNote(r: NoteRecord): Note {
+  const updatedAt = toIsoTimestamp(r.updated);
   return {
     id: r.id,
     userId: typeof r.user === 'string' ? r.user : '',
@@ -111,8 +118,9 @@ function mapNote(r: NoteRecord): Note {
     shareToken: r.share_token || null,
     shareCanEdit: Boolean(r.share_can_edit),
     deletedAt: r.deleted_at || null,
-    createdAt: r.created ?? new Date().toISOString(),
-    updatedAt: r.updated ?? new Date().toISOString(),
+    createdAt: toIsoTimestamp(r.created),
+    updatedAt,
+    serverUpdatedAt: updatedAt || undefined,
   };
 }
 
@@ -121,15 +129,17 @@ function mapSection(r: SectionRecord): Section {
     id: r.id,
     name: r.name,
     userId: typeof r.user === 'string' ? r.user : '',
-    createdAt: r.created ?? new Date().toISOString(),
+    createdAt: toIsoTimestamp(r.created),
   };
 }
 
-function isNetworkErr(err: unknown): boolean {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
-  if (err instanceof ClientResponseError && err.status === 0) return true;
-  if (err instanceof TypeError) return true;
-  return false;
+/** Server-acknowledged timestamps for a note, or null when the response is older than what we already have. */
+function serverTimestampPatch(note: Note, rec: { created?: string; updated?: string }) {
+  const updatedAt = toIsoTimestamp(rec.updated);
+  if (!updatedAt) return null;
+  const known = timestampMs(note.serverUpdatedAt);
+  if (known !== null && known > Date.parse(updatedAt)) return null;
+  return { updatedAt, createdAt: toIsoTimestamp(rec.created) || note.createdAt, serverUpdatedAt: updatedAt };
 }
 
 export function NotesProvider({ children }: { children: ReactNode }) {
@@ -149,8 +159,17 @@ export function NotesProvider({ children }: { children: ReactNode }) {
   const prevUserIdRef = useRef<string | null>(null);
   const allNotesRef = useRef<Note[]>([]);
   allNotesRef.current = allNotes;
+  const syncInFlight = useRef<Promise<SyncResult> | null>(null);
+  const syncNowRef = useRef<() => Promise<SyncResult>>(async () => ({ ok: false, message: '' }));
+  const needsRetryRef = useRef(false);
+  needsRetryRef.current = isOffline || pendingOpsCount > 0;
 
-  const enqueue = useCallback(async (op: Omit<QueuedOp, 'id' | 'queuedAt'>) => {
+  const markOffline = useCallback(() => {
+    setIsOffline(true);
+    setSyncStatus('offline');
+  }, []);
+
+  const enqueue = useCallback(async (op: QueueInput) => {
     const queuedAt = new Date().toISOString();
     const all = await db.queue.toArray();
 
@@ -161,6 +180,8 @@ export function NotesProvider({ children }: { children: ReactNode }) {
       if (existing?.id !== undefined) {
         await db.queue.update(existing.id, {
           payload: { ...existing.payload, ...op.payload },
+          // Keep the oldest acknowledged base so conflict detection compares against what the user started from.
+          baseUpdatedAt: existing.type === 'update' ? existing.baseUpdatedAt ?? op.baseUpdatedAt : undefined,
           queuedAt,
         });
         setPendingOpsCount(await db.queue.count());
@@ -190,58 +211,133 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     setPendingOpsCount(await db.queue.count());
   }, []);
 
-  const flushQueue = useCallback(async () => {
+  const applyServerTimestamps = useCallback((rec: { id: string; created?: string; updated?: string }) => {
+    setAllNotes(prev =>
+      prev.map(n => {
+        if (n.id !== rec.id) return n;
+        const patch = serverTimestampPatch(n, rec);
+        return patch ? { ...n, ...patch } : n;
+      })
+    );
+    void db.notes
+      .where('id')
+      .equals(rec.id)
+      .modify(n => {
+        const patch = serverTimestampPatch(n, rec);
+        if (patch) Object.assign(n, patch);
+      })
+      .catch(() => {});
+  }, []);
+
+  /** Abort/cancel is ignored and HTTP errors are not connectivity problems; only real network failures queue the op. */
+  const handleWriteFailure = useCallback(
+    async (err: unknown, queueOp?: QueueInput) => {
+      const kind = classifyRequestError(err);
+      if (kind === 'offline') {
+        markOffline();
+        if (queueOp) await enqueue(queueOp);
+        return;
+      }
+      if (kind === 'http') setIsOffline(false);
+      setSyncStatus('idle');
+    },
+    [enqueue, markOffline]
+  );
+
+  const pushNoteUpdate = useCallback(
+    async (id: string, body: Record<string, unknown>, baseUpdatedAt?: string) => {
+      const queueOp: QueueInput = { type: 'update', collection: 'notes', recordId: id, payload: body, baseUpdatedAt };
+      // Earlier edits still waiting in the queue must reach the server first, so merge and flush in order.
+      const queuedForNote = await db.queue.where('recordId').equals(id).count().catch(() => 0);
+      if (queuedForNote > 0) {
+        await enqueue(queueOp);
+        void syncNowRef.current();
+        return;
+      }
+      setSyncStatus('syncing');
+      try {
+        const rec = await pb.collection('notes').update<NoteRecord>(id, body);
+        applyServerTimestamps(rec);
+        setIsOffline(false);
+        setSyncStatus('saved');
+      } catch (err) {
+        await handleWriteFailure(err, queueOp);
+      }
+    },
+    [applyServerTimestamps, enqueue, handleWriteFailure]
+  );
+
+  const flushQueue = useCallback(async (): Promise<'ok' | 'offline' | 'aborted'> => {
     const ops = await db.queue.orderBy('id').toArray();
+    let outcome: 'ok' | 'offline' | 'aborted' = 'ok';
     for (const op of ops) {
       try {
         if (op.type === 'create') {
-          await pb.collection(op.collection).create(op.payload);
+          const rec = await pb.collection(op.collection).create(op.payload);
+          if (op.collection === 'notes') applyServerTimestamps(rec);
         } else if (op.type === 'update') {
-          // Conflict-copy check for notes edited while offline
           if (op.collection === 'notes' && op.baseUpdatedAt && user) {
+            let remote: NoteRecord | null = null;
             try {
-              const remote = await pb.collection('notes').getOne<NoteRecord>(op.recordId);
-              if (remote.updated && new Date(remote.updated).getTime() > new Date(op.baseUpdatedAt).getTime() + 1500) {
-                const localNote = allNotesRef.current.find(n => n.id === op.recordId);
-                if (localNote) {
-                  const copyId = makeId();
-                  await pb.collection('notes').create({
-                    id: copyId,
-                    user: user.id,
-                    title: `${localNote.title || 'Untitled'} (Conflict Copy)`,
-                    blocks: localNote.blocks,
-                    tags: localNote.tags,
-                    color: localNote.color,
-                    is_pinned: false,
-                    locked: localNote.isLocked,
-                    section: localNote.sectionId || null,
-                  });
-                  await db.queue.delete(op.id!);
-                  continue;
-                }
-              }
-            } catch {
-              // proceed with normal update if pre-check returns 404 or transient
+              remote = await pb.collection('notes').getOne<NoteRecord>(op.recordId);
+            } catch (err) {
+              // 404 etc. → fall through to the plain update; connectivity problems abort the flush.
+              if (classifyRequestError(err) !== 'http') throw err;
+            }
+            const localNote = allNotesRef.current.find(n => n.id === op.recordId);
+            if (remote && localNote && isRemoteNewer(remote.updated, op.baseUpdatedAt)) {
+              await pb.collection('notes').create({
+                id: makeId(),
+                user: user.id,
+                title: `${localNote.title || 'Untitled'} (Conflict Copy)`,
+                blocks: localNote.blocks,
+                tags: localNote.tags,
+                color: localNote.color,
+                is_pinned: false,
+                locked: localNote.isLocked,
+                section: localNote.sectionId || null,
+              });
+              await db.queue.delete(op.id!);
+              continue;
             }
           }
-          await pb.collection(op.collection).update(op.recordId, op.payload);
+          const rec = await pb.collection(op.collection).update(op.recordId, op.payload);
+          if (op.collection === 'notes') applyServerTimestamps(rec);
         } else if (op.type === 'delete') {
           await pb.collection(op.collection).delete(op.recordId);
         }
         await db.queue.delete(op.id!);
       } catch (err) {
-        if (isNetworkErr(err)) break;
+        const kind = classifyRequestError(err);
+        if (kind === 'offline') {
+          outcome = 'offline';
+          break;
+        }
+        if (kind === 'abort') {
+          outcome = 'aborted';
+          break;
+        }
+        // The server rejected this op (validation, missing record…); retrying would never succeed.
         await db.queue.delete(op.id!);
       }
     }
     setPendingOpsCount(await db.queue.count());
-  }, [user]);
+    return outcome;
+  }, [applyServerTimestamps, user]);
 
-  const syncNow = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+  const runSync = useCallback(async (): Promise<SyncResult> => {
     if (!user) return { ok: false, message: 'Not signed in.' };
     setSyncStatus('syncing');
     try {
-      await flushQueue();
+      const flushed = await flushQueue();
+      if (flushed === 'offline') {
+        markOffline();
+        return { ok: false, message: "Can't reach the server — retrying automatically." };
+      }
+      if (flushed === 'aborted') {
+        setSyncStatus('idle');
+        return { ok: false, message: 'Sync was interrupted — retrying.' };
+      }
       const [noteRecords, sectionRecords] = await Promise.all([
         pb.collection('notes').getFullList<NoteRecord>({ filter: `user = '${user.id}'` }),
         pb.collection('sections').getFullList<SectionRecord>({ filter: `user = '${user.id}'` }),
@@ -266,15 +362,28 @@ export function NotesProvider({ children }: { children: ReactNode }) {
       await db.sections.bulkPut(serverSections).catch(() => {});
       return { ok: true, message: `Synced ${serverNotes.length} notes` };
     } catch (err) {
-      if (isNetworkErr(err)) {
-        setIsOffline(true);
-        setSyncStatus('offline');
-      } else {
-        setSyncStatus('idle');
+      const kind = classifyRequestError(err);
+      if (kind === 'offline') {
+        markOffline();
+        return { ok: false, message: "Can't reach the server — retrying automatically." };
       }
-      return { ok: false, message: 'Sync failed — check server connection.' };
+      setSyncStatus('idle');
+      if (kind === 'abort') return { ok: false, message: 'Sync was interrupted — retrying.' };
+      setIsOffline(false);
+      return { ok: false, message: 'Sync failed — the server returned an error.' };
     }
-  }, [flushQueue, user]);
+  }, [flushQueue, markOffline, user]);
+
+  // Overlapping triggers (pull, retry timer, `online`, visibility) share one in-flight sync.
+  const syncNow = useCallback((): Promise<SyncResult> => {
+    if (syncInFlight.current) return syncInFlight.current;
+    const run = runSync().finally(() => {
+      syncInFlight.current = null;
+    });
+    syncInFlight.current = run;
+    return run;
+  }, [runSync]);
+  syncNowRef.current = syncNow;
 
   // Clear local cache when logging out
   useEffect(() => {
@@ -290,23 +399,51 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     prevUserIdRef.current = user?.id ?? null;
   }, [user]);
 
-  // Online/offline listeners
+  // Connectivity + foreground listeners
   useEffect(() => {
-    const onOnline = () => {
-      setIsOffline(false);
-      void syncNow();
-    };
-    const onOffline = () => {
-      setIsOffline(true);
-      setSyncStatus('offline');
+    if (!user) return;
+    let hiddenAt = 0;
+    const onOnline = () => void syncNow();
+    const onOffline = () => markOffline();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+        return;
+      }
+      const away = hiddenAt ? Date.now() - hiddenAt : 0;
+      if (needsRetryRef.current || away > 60_000) void syncNow();
     };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [syncNow]);
+  }, [user, syncNow, markOffline]);
+
+  // Auto-recover: while offline or with queued changes, retry with backoff (5 s → 10 s → 20 s → … 60 s).
+  const needsRetry = isOffline || pendingOpsCount > 0;
+  useEffect(() => {
+    if (!user || !needsRetry) return;
+    let attempt = 0;
+    let timer = 0;
+    let cancelled = false;
+    const schedule = () => {
+      timer = window.setTimeout(async () => {
+        if (cancelled) return;
+        attempt += 1;
+        await syncNow();
+        if (!cancelled) schedule();
+      }, retryDelayMs(attempt));
+    };
+    schedule();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [user, needsRetry, syncNow]);
 
   // Initial load: IndexedDB cache first, then PocketBase server
   useEffect(() => {
@@ -413,26 +550,22 @@ export function NotesProvider({ children }: { children: ReactNode }) {
       };
       setSyncStatus('syncing');
       try {
-        await pb.collection('notes').create<NoteRecord>(payload);
+        const rec = await pb.collection('notes').create<NoteRecord>(payload);
+        applyServerTimestamps(rec);
+        setIsOffline(false);
         setSyncStatus('saved');
       } catch (err) {
-        if (isNetworkErr(err)) {
-          setIsOffline(true);
-          setSyncStatus('offline');
-          await enqueue({ type: 'create', collection: 'notes', recordId: id, payload });
-        } else {
-          setSyncStatus('idle');
-        }
+        await handleWriteFailure(err, { type: 'create', collection: 'notes', recordId: id, payload });
       }
       return id;
     },
-    [user, activeSectionId, activeTag, enqueue]
+    [user, activeSectionId, activeTag, applyServerTimestamps, handleWriteFailure]
   );
 
   const updateNote = useCallback(
     (id: string, patch: NotePatch) => {
       const existing = allNotesRef.current.find(n => n.id === id);
-      const baseUpdatedAt = existing?.updatedAt;
+      const baseUpdatedAt = existing?.serverUpdatedAt || existing?.updatedAt || undefined;
       const now = new Date().toISOString();
 
       setAllNotes(prev =>
@@ -477,28 +610,9 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         })
         .catch(() => {});
 
-      setSyncStatus('syncing');
-      void pb
-        .collection('notes')
-        .update(id, pbBody)
-        .then(() => setSyncStatus('saved'))
-        .catch(async err => {
-          if (isNetworkErr(err)) {
-            setIsOffline(true);
-            setSyncStatus('offline');
-            await enqueue({
-              type: 'update',
-              collection: 'notes',
-              recordId: id,
-              payload: pbBody,
-              baseUpdatedAt,
-            });
-          } else {
-            setSyncStatus('idle');
-          }
-        });
+      void pushNoteUpdate(id, pbBody, baseUpdatedAt);
     },
-    [enqueue]
+    [pushNoteUpdate]
   );
 
   const deleteNote = useCallback(
@@ -507,35 +621,18 @@ export function NotesProvider({ children }: { children: ReactNode }) {
       setAllNotes(prev => prev.map(n => (n.id === id ? { ...n, deletedAt } : n)));
       if (activeNoteId === id) setActiveNoteId(null);
       void db.notes.where('id').equals(id).modify({ deletedAt }).catch(() => {});
-      const payload = { deleted_at: deletedAt };
-      try {
-        await pb.collection('notes').update(id, payload);
-      } catch (err) {
-        if (isNetworkErr(err)) {
-          setIsOffline(true);
-          await enqueue({ type: 'update', collection: 'notes', recordId: id, payload });
-        }
-      }
+      await pushNoteUpdate(id, { deleted_at: deletedAt });
     },
-    [activeNoteId, enqueue]
+    [activeNoteId, pushNoteUpdate]
   );
 
   const restoreNote = useCallback(
     (id: string) => {
       setAllNotes(prev => prev.map(n => (n.id === id ? { ...n, deletedAt: null } : n)));
       void db.notes.where('id').equals(id).modify({ deletedAt: null }).catch(() => {});
-      const payload = { deleted_at: null };
-      void pb
-        .collection('notes')
-        .update(id, payload)
-        .catch(async err => {
-          if (isNetworkErr(err)) {
-            setIsOffline(true);
-            await enqueue({ type: 'update', collection: 'notes', recordId: id, payload });
-          }
-        });
+      void pushNoteUpdate(id, { deleted_at: null });
     },
-    [enqueue]
+    [pushNoteUpdate]
   );
 
   const permanentlyDeleteNote = useCallback(
@@ -589,45 +686,28 @@ export function NotesProvider({ children }: { children: ReactNode }) {
       const token = makeId();
       setAllNotes(prev => prev.map(n => (n.id === id ? { ...n, shareToken: token } : n)));
       void db.notes.where('id').equals(id).modify({ shareToken: token }).catch(() => {});
-      const payload = { share_token: token };
-      try {
-        await pb.collection('notes').update(id, payload);
-      } catch (err) {
-        if (isNetworkErr(err)) await enqueue({ type: 'update', collection: 'notes', recordId: id, payload });
-      }
+      await pushNoteUpdate(id, { share_token: token });
       return token;
     },
-    [enqueue]
+    [pushNoteUpdate]
   );
 
   const unshareNote = useCallback(
     (id: string) => {
       setAllNotes(prev => prev.map(n => (n.id === id ? { ...n, shareToken: null, shareCanEdit: false } : n)));
       void db.notes.where('id').equals(id).modify({ shareToken: null, shareCanEdit: false }).catch(() => {});
-      const payload = { share_token: null, share_can_edit: false };
-      void pb
-        .collection('notes')
-        .update(id, payload)
-        .catch(async err => {
-          if (isNetworkErr(err)) await enqueue({ type: 'update', collection: 'notes', recordId: id, payload });
-        });
+      void pushNoteUpdate(id, { share_token: null, share_can_edit: false });
     },
-    [enqueue]
+    [pushNoteUpdate]
   );
 
   const setShareCanEdit = useCallback(
     (id: string, canEdit: boolean) => {
       setAllNotes(prev => prev.map(n => (n.id === id ? { ...n, shareCanEdit: canEdit } : n)));
       void db.notes.where('id').equals(id).modify({ shareCanEdit: canEdit }).catch(() => {});
-      const payload = { share_can_edit: canEdit };
-      void pb
-        .collection('notes')
-        .update(id, payload)
-        .catch(async err => {
-          if (isNetworkErr(err)) await enqueue({ type: 'update', collection: 'notes', recordId: id, payload });
-        });
+      void pushNoteUpdate(id, { share_can_edit: canEdit });
     },
-    [enqueue]
+    [pushNoteUpdate]
   );
 
   const uploadPhoto = useCallback(
@@ -724,7 +804,8 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         void db.sections.put(mapped).catch(() => {});
         return mapped;
       } catch (err) {
-        if (isNetworkErr(err)) {
+        if (classifyRequestError(err) === 'offline') {
+          markOffline();
           await enqueue({ type: 'create', collection: 'sections', recordId: id, payload });
           return sec;
         }
@@ -732,7 +813,7 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [user, enqueue]
+    [user, enqueue, markOffline]
   );
 
   const renameSection = useCallback(
@@ -744,13 +825,11 @@ export function NotesProvider({ children }: { children: ReactNode }) {
       void pb
         .collection('sections')
         .update(id, { name: trimmed })
-        .catch(async err => {
-          if (isNetworkErr(err)) {
-            await enqueue({ type: 'update', collection: 'sections', recordId: id, payload: { name: trimmed } });
-          }
-        });
+        .catch(err =>
+          handleWriteFailure(err, { type: 'update', collection: 'sections', recordId: id, payload: { name: trimmed } })
+        );
     },
-    [enqueue]
+    [handleWriteFailure]
   );
 
   const deleteSection = useCallback(
@@ -789,24 +868,19 @@ export function NotesProvider({ children }: { children: ReactNode }) {
   const filteredNotes = useMemo(() => {
     const source = quickFilter === 'trash' ? trashedNotes : notes;
     const q = searchQuery.trim().toLowerCase();
-    return source
-      .filter(n => {
-        if (quickFilter === 'pinned' && !n.isPinned) return false;
-        if (quickFilter === 'checklists' && !hasChecklists(n)) return false;
-        if (quickFilter === 'attachments' && !hasAttachments(n)) return false;
-        if (activeSectionId && n.sectionId !== activeSectionId) return false;
-        if (activeTag && !n.tags.includes(activeTag)) return false;
-        if (!q) return true;
-        if (n.title.toLowerCase().includes(q)) return true;
-        if (n.isLocked && !pinUnlocked) return false;
-        if (n.tags.some(t => t.toLowerCase().includes(q))) return true;
-        return extractPlainText(n.blocks).toLowerCase().includes(q);
-      })
-      .sort((a, b) => {
-        if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
-        if (sortOrder === 'title') return (a.title || 'Untitled').localeCompare(b.title || 'Untitled');
-        return new Date(b[sortOrder]).getTime() - new Date(a[sortOrder]).getTime();
-      });
+    const matches = source.filter(n => {
+      if (quickFilter === 'pinned' && !n.isPinned) return false;
+      if (quickFilter === 'checklists' && !hasChecklists(n)) return false;
+      if (quickFilter === 'attachments' && !hasAttachments(n)) return false;
+      if (activeSectionId && n.sectionId !== activeSectionId) return false;
+      if (activeTag && !n.tags.includes(activeTag)) return false;
+      if (!q) return true;
+      if (n.title.toLowerCase().includes(q)) return true;
+      if (n.isLocked && !pinUnlocked) return false;
+      if (n.tags.some(t => t.toLowerCase().includes(q))) return true;
+      return extractPlainText(n.blocks).toLowerCase().includes(q);
+    });
+    return sortNotes(matches, sortOrder);
   }, [notes, trashedNotes, quickFilter, activeSectionId, activeTag, searchQuery, sortOrder, pinUnlocked]);
 
   const activeNote = useMemo(() => allNotes.find(n => n.id === activeNoteId) ?? null, [allNotes, activeNoteId]);
