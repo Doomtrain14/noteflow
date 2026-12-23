@@ -89,7 +89,10 @@ struct NoteFlowRootShell: View {
                                 vm.activeNoteId = id
                                 phoneEditorNoteId = id
                             }
-                            .navigationDestination(item: $phoneEditorNoteId) { noteId in
+                            .navigationDestination(item: Binding(
+                                get: { vm.activeTab == tab ? phoneEditorNoteId : nil },
+                                set: { if vm.activeTab == tab { phoneEditorNoteId = $0 } }
+                            )) { noteId in
                                 NoteEditorView(
                                     noteId: noteId,
                                     vm: vm,

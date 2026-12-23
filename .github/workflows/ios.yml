@@ -15,25 +15,28 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: macOS runner label (try another pool when xcode-27 has no capacity)
+        description: macOS runner label (macos-latest runs Xcode 26 + iOS 26 SDK)
         required: false
-        default: xcode-27
+        default: macos-latest
   workflow_call:
+    inputs:
+      runner:
+        description: macOS runner label
+        required: false
+        type: string
+        default: macos-latest
 
 jobs:
   build-ipa:
-    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select latest Xcode 27 (or Xcode 26 fallback)
+      - name: Select latest Xcode 27 or Xcode 26
         run: |
           major=$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)
-          if [ "$major" -lt 27 ]; then
-            pick=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
-            if [ -z "$pick" ] && [ "$major" -lt 26 ]; then
-              pick=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
-            fi
+          if [ "$major" -lt 26 ]; then
+            pick=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
             if [ -n "$pick" ]; then sudo xcode-select -s "$pick"; fi
           fi
 
@@ -99,6 +102,74 @@ jobs:
           cp -R ios/DerivedData/Build/Products/Release-iphoneos/NoteFlow.app ios/ipa-stage/Payload/
           python3 ios/sanitize-ipa.py ios/ipa-stage/Payload/NoteFlow.app
           (cd ios/ipa-stage && zip -qry "../../dist-ios/NoteFlow-${APP_VER}-unsigned.ipa" Payload)
+
+      - name: Build signed IPA (when Apple signing secrets are configured)
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_EXPORT_METHOD: ${{ secrets.APPLE_EXPORT_METHOD }}
+        run: |
+          if [ -z "$APPLE_CERT_P12_BASE64" ] || [ -z "$APPLE_CERT_PASSWORD" ] || [ -z "$APPLE_PROVISIONING_PROFILE_BASE64" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "No Apple signing secrets configured; skipping signed IPA."
+            exit 0
+          fi
+          EXPORT_METHOD="${APPLE_EXPORT_METHOD:-app-store-connect}"
+          APP_VER="$(tr -d '[:space:]' < VERSION)"
+          KEYCHAIN_PATH="$RUNNER_TEMP/noteflow-signing.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -hex 16)"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          echo "$APPLE_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -s "$KEYCHAIN_PATH"
+
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          PROFILE_PATH="$RUNNER_TEMP/noteflow.mobileprovision"
+          echo "$APPLE_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$PROFILE_PATH"
+          PROFILE_XML="$(security cms -D -i "$PROFILE_PATH")"
+          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< "$PROFILE_XML")"
+          PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' /dev/stdin <<< "$PROFILE_XML")"
+          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>${EXPORT_METHOD}</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${EFFECTIVE_BUNDLE_ID}</key><string>${PROFILE_NAME}</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild archive \
+            -project ios/NoteFlow.xcodeproj \
+            -scheme NoteFlow \
+            -configuration Release \
+            -archivePath "$RUNNER_TEMP/NoteFlow.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            NOTEFLOW_APP_PROFILE="$PROFILE_NAME"
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/NoteFlow.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export"
+
+          cp "$RUNNER_TEMP/export/"*.ipa "dist-ios/NoteFlow-${APP_VER}-signed.ipa"
 
       - name: Upload iOS IPA artifact
         uses: actions/upload-artifact@v4

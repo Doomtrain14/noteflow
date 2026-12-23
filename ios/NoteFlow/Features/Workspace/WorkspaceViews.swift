@@ -305,9 +305,13 @@ struct SettingsView: View {
                                 Circle()
                                     .fill(Color(hex: preset.hex))
                                     .frame(width: 28, height: 28)
-                                    .overlay(
-                                        selected ? Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white) : nil
-                                    )
+                                    .overlay {
+                                        if selected {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 12, weight: .bold))
+                                                .foregroundStyle(.white)
+                                        }
+                                    }
                             }
                             .frame(maxWidth: .infinity)
                         }

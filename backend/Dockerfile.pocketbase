@@ -10,7 +10,7 @@ FROM alpine:3.20
 RUN apk add --no-cache ca-certificates
 COPY --from=fetch /pb/pocketbase /pb/pocketbase
 COPY pocketbase-entrypoint.sh /pb/entrypoint.sh
-RUN chmod +x /pb/entrypoint.sh
+RUN sed -i 's/\r$//' /pb/entrypoint.sh && chmod +x /pb/entrypoint.sh
 WORKDIR /pb
 VOLUME ["/pb/pb_data"]
 EXPOSE 8090

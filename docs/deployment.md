@@ -1,22 +1,41 @@
 # NoteFlow Deployment & Server Upgrade Guide
 
-## Safe Upgrade on Existing `/opt/noteflow` Server (Zero Data Loss)
+## Safe Upgrade on Existing `/opt/noteflow` Server (`contabo.internal` — Zero Data Loss)
 
-The new repository preserves the exact PocketBase v0.23.4 runtime, Docker service names (`noteflow-pb`, `noteflow-app`), port binding (`127.0.0.1:3010:80`), `./pb_data` volume mount, and existing collections (`users`, `sections`, `notes`, `note_photos`).
+Currently `/opt/noteflow` on Contabo has its `origin` pointed at the old Gitea repository (`https://git.doomtrain.org/doomtrain/noteflow.git`, branch `master`), with live database/photos in `/opt/noteflow/pb_data` and credentials in `/opt/noteflow/.env`.
 
-1. **Back up live PocketBase data first**:
-   ```bash
-   sudo tar -czf /opt/noteflow-pb_data-backup-$(date +%F).tar.gz -C /opt/noteflow pb_data
-   ```
-2. **Pull or sync the new repo into `/opt/noteflow`** while keeping your existing `.env` and `pb_data/` directory untouched.
-3. **Rebuild and restart containers**:
-   ```bash
-   cd /opt/noteflow
-   docker compose up -d --build
-   ```
-   - `pocketbase` mounts `./pb_data:/pb/pb_data` untouched.
-   - `init` runs `backend/setup-pb.mjs` which idempotently verifies existing collections and adds `note_attachments` without modifying existing notes or user PINs.
-   - `app` serves the new Sanka-styled NoteFlow Web SPA behind Nginx and proxies `/api/` and `/api/realtime` to PocketBase.
+The new repository keeps the exact same Docker project name (`noteflow`), container names (`noteflow-pb`, `noteflow-app`), port binding (`127.0.0.1:3010:80`), and `./pb_data:/pb/pb_data` volume mount so your reverse proxy (Pangolin/Traefik) and existing database work with zero config changes.
+
+### First-Time Switch to the New Repo + Frontend
+SSH into Contabo (`ssh -i ~/.ssh/id_ed25519 makuyet@contabo.internal`) and run:
+
+```bash
+# 1. Back up live PocketBase data + .env (pb_data is owned by root)
+sudo tar -czf "/opt/noteflow-backup-$(date +%F-%H%M%S).tar.gz" -C /opt/noteflow pb_data .env
+
+# 2. Point /opt/noteflow at the new GitHub repo and switch to main
+#    (--force overwrites old tracked frontend files while leaving untracked pb_data/ and .env untouched;
+#     never run git clean -fdx here)
+cd /opt/noteflow
+git remote set-url origin https://github.com/Doomtrain14/noteflow.git
+git fetch origin main
+git checkout -B main origin/main --force
+
+# 3. Rebuild the new Sanka-styled Web SPA & restart containers
+docker compose up -d --build --remove-orphans
+
+# 4. Verify health
+docker compose ps
+curl -s http://127.0.0.1:3010/api/health
+```
+
+### Future Frontend / Backend Updates
+Once `/opt/noteflow` is on `origin/main`, future updates only need:
+```bash
+cd /opt/noteflow
+git pull origin main
+docker compose up -d --build
+```
 
 ## Mobile App Configuration (iOS & Android)
 

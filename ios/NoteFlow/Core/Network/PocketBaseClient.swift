@@ -254,7 +254,7 @@ final class PocketBaseClient {
             "color": note.color,
             "is_pinned": note.isPinned,
             "locked": note.isLocked,
-            "section": note.sectionId ?? NSNull(),
+            "section": (note.sectionId as Any?) ?? NSNull(),
         ]
         let data = (try? JSONSerialization.data(withJSONObject: dict)) ?? Data("{}".utf8)
         return String(decoding: data, as: UTF8.self)
@@ -269,9 +269,9 @@ final class PocketBaseClient {
             "color": note.color,
             "is_pinned": note.isPinned,
             "locked": note.isLocked,
-            "section": note.sectionId ?? NSNull(),
-            "deleted_at": note.deletedAt ?? NSNull(),
-            "share_token": note.shareToken ?? NSNull(),
+            "section": (note.sectionId as Any?) ?? NSNull(),
+            "deleted_at": (note.deletedAt as Any?) ?? NSNull(),
+            "share_token": (note.shareToken as Any?) ?? NSNull(),
             "share_can_edit": note.shareCanEdit,
         ]
         let data = (try? JSONSerialization.data(withJSONObject: dict)) ?? Data("{}".utf8)

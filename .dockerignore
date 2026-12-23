@@ -1,0 +1,16 @@
+.git
+node_modules
+web/node_modules
+web/dist
+web/dev-dist
+dist
+dev-dist
+.env
+.env.local
+.env.*.local
+pb_data
+backend/pb_data
+android
+ios
+dist-android
+dist-ios
