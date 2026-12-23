@@ -14,8 +14,8 @@ enum NFRadius {
 extension NoteFlowColors {
     static let borderStrong = Color(uiColor: UIColor { tc in
         tc.userInterfaceStyle == .dark
-            ? UIColor(red: 0xAB / 255.0, green: 0xB2 / 255.0, blue: 0xBF / 255.0, alpha: 0.30)
-            : UIColor(red: 0x0F / 255.0, green: 0x13 / 255.0, blue: 0x1A / 255.0, alpha: 0.18)
+            ? UIColor(red: 0xAB / 255.0, green: 0xB2 / 255.0, blue: 0xBF / 255.0, alpha: 0.26)
+            : UIColor(red: 0x0F / 255.0, green: 0x13 / 255.0, blue: 0x1A / 255.0, alpha: 0.15)
     })
     static let segmentThumb = Color(uiColor: UIColor { tc in
         tc.userInterfaceStyle == .dark
