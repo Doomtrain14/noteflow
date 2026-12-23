@@ -40,7 +40,8 @@ struct NFPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.88 : 1)
+            .animation(NFMotion.snappy, value: configuration.isPressed)
     }
 }
 
@@ -65,9 +66,9 @@ struct NFPrimaryButtonStyle: ButtonStyle {
             .frame(height: height)
             .background(fill, in: shape)
             .contentShape(shape)
-            .opacity(isEnabled ? 1 : 0.5)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.88 : 1) : 0.5)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+            .animation(NFMotion.snappy, value: configuration.isPressed)
     }
 }
 
@@ -91,9 +92,9 @@ struct NFSecondaryButtonStyle: ButtonStyle {
             .background(NoteFlowColors.bgElevated, in: shape)
             .overlay(shape.strokeBorder(NoteFlowColors.borderStrong, lineWidth: 1))
             .contentShape(shape)
-            .opacity(isEnabled ? 1 : 0.5)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.88 : 1) : 0.5)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+            .animation(NFMotion.snappy, value: configuration.isPressed)
     }
 }
 
@@ -130,8 +131,9 @@ struct NFSquareButtonStyle: ButtonStyle {
             .background(fill, in: shape)
             .overlay(shape.strokeBorder(border, lineWidth: 1))
             .contentShape(shape)
+            .opacity(configuration.isPressed ? 0.88 : 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+            .animation(NFMotion.snappy, value: configuration.isPressed)
     }
 }
 
@@ -318,7 +320,7 @@ struct NFFilterChip: View {
             .frame(height: 30)
             .background(active ? accent : NoteFlowColors.bgSurface, in: shape)
             .overlay(shape.strokeBorder(active ? accent : NoteFlowColors.borderStrong, lineWidth: 1))
-            .animation(.easeOut(duration: 0.18), value: active)
+            .animation(NFMotion.quick, value: active)
         }
         .buttonStyle(NFPressStyle(scale: 0.94))
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -401,6 +403,7 @@ struct NFEmptyState: View {
         .padding(24)
         .frame(maxWidth: 420)
         .nfCard()
+        .nfEntrance(offset: CGSize(width: 0, height: 8), animation: NFMotion.standardEnter)
     }
 }
 

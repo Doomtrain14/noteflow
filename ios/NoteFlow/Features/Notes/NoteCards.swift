@@ -11,10 +11,34 @@ struct NoteCardContext {
     let resolveURL: (String?) -> URL?
     let onRestore: (String) -> Void
     let onDelete: (String) -> Void
+    /// Card reveal: replays when the key changes (see `NFBubbleRevealModifier`).
+    var revealKey: String = ""
+    /// Flat display positions keyed by `NFReveal.positionKey(group:item:)`.
+    var revealPositions: [String: Int] = [:]
+    var isFastScrolling: () -> Bool = { false }
+    /// Cards playing their exit animation before they leave the list.
+    var deletingIds: Set<String> = []
 
     func section(for note: Note) -> NoteSection? {
         guard let sid = note.sectionId else { return nil }
         return sections.first { $0.id == sid }
+    }
+
+    func staggerIndex(group: String, item: String) -> Int {
+        NFReveal.staggerIndex(forPosition: revealPositions[NFReveal.positionKey(group: group, item: item)] ?? Int.max)
+    }
+}
+
+extension View {
+    /// Bubble-grow reveal for a note card (or timeline row) inside `group`.
+    func nfNoteReveal(group: String, noteId: String, context: NoteCardContext) -> some View {
+        nfBubbleReveal(
+            itemKey: NFReveal.positionKey(group: group, item: noteId),
+            revealKey: context.revealKey,
+            staggerIndex: context.staggerIndex(group: group, item: noteId),
+            isFastScrolling: context.isFastScrolling,
+            isDeleting: context.deletingIds.contains(noteId)
+        )
     }
 }
 
@@ -48,7 +72,7 @@ struct NoteCard: View {
             card
         } else {
             Button(action: onTap) { card }
-                .buttonStyle(NFPressStyle(scale: 0.985))
+                .buttonStyle(NFPressStyle(scale: 0.97))
                 .accessibilityIdentifier("note-\(NoteOrganizer.displayTitle(note))")
         }
     }

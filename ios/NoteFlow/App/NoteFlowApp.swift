@@ -17,12 +17,15 @@ struct NoteFlowRootShell: View {
     @ObservedObject var vm: NoteFlowViewModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var notesPath: [String] = []
     @State private var lockedPath: [String] = []
     @State private var showPinUnlock = false
     @State private var showPinSetup = false
     @State private var afterPinSetup: (() -> Void)?
+    @State private var tabTransition = NFTabTransition(tab: .notes, offset: 0, serial: 0)
+    @State private var tabEpochs: [NoteFlowTab: Int] = [:]
 
     private var isPhone: Bool { horizontalSizeClass != .regular }
 
@@ -30,10 +33,24 @@ struct NoteFlowRootShell: View {
         Binding(
             get: { vm.activeTab },
             set: { tab in
-                if tab != vm.activeTab { NoteFlowHaptics.tick() }
+                if tab != vm.activeTab {
+                    NoteFlowHaptics.tick()
+                    prepareTabChange(from: vm.activeTab, to: tab)
+                }
                 vm.activeTab = tab
             }
         )
+    }
+
+    /// Records the slide direction and bumps the incoming tab's reveal epoch before the switch renders.
+    private func prepareTabChange(from old: NoteFlowTab, to new: NoteFlowTab) {
+        guard old != new else { return }
+        tabTransition = NFTabTransition(
+            tab: new,
+            offset: NFMotion.tabSlideOffset(from: old, to: new),
+            serial: tabTransition.serial + 1
+        )
+        tabEpochs[new, default: 0] += 1
     }
 
     private func badgeCount(_ tab: NoteFlowTab) -> Int {
@@ -48,11 +65,13 @@ struct NoteFlowRootShell: View {
             Group {
                 if !vm.isAuthenticated {
                     AuthView(vm: vm)
-                        .transition(.opacity)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
                 } else if isPhone {
                     phoneShell
+                        .transition(.opacity)
                 } else {
                     tabletShell
+                        .transition(.opacity)
                 }
             }
 
@@ -97,6 +116,10 @@ struct NoteFlowRootShell: View {
         }
         .onChange(of: vm.activeSectionId) { _, _ in notesPath = [] }
         .onChange(of: vm.activeTag) { _, _ in notesPath = [] }
+        .onChange(of: vm.activeTab) { old, new in
+            // Programmatic switches (opening a folder or tag, new note) animate too.
+            if tabTransition.tab != new { prepareTabChange(from: old, to: new) }
+        }
         .onChange(of: vm.isAuthenticated) { _, signedIn in
             if !signedIn {
                 notesPath = []
@@ -118,6 +141,8 @@ struct NoteFlowRootShell: View {
         TabView(selection: tabSelection) {
             ForEach(NoteFlowTab.allCases) { tab in
                 phoneTab(tab)
+                    .nfTabEntrance(tab, transition: tabTransition)
+                    .environment(\.nfRevealEpoch, tabEpochs[tab] ?? 0)
                     .tabItem {
                         Label(tab.rawValue, systemImage: tab.outlinedSymbol)
                     }
@@ -210,6 +235,7 @@ struct NoteFlowRootShell: View {
             set: { tab in
                 guard let tab, tab != vm.activeTab else { return }
                 NoteFlowHaptics.tick()
+                prepareTabChange(from: vm.activeTab, to: tab)
                 vm.activeTab = tab
             }
         )
@@ -238,21 +264,30 @@ struct NoteFlowRootShell: View {
     private var tabletList: some View {
         if vm.activeTab == .locked {
             lockedVault(isTablet: true)
+                .nfEntrance(offset: CGSize(width: tabTransition.offset, height: 0))
+                .environment(\.nfRevealEpoch, tabEpochs[.locked] ?? 0)
         } else {
             NotesListView(vm: vm, isTablet: true, onOpenNote: { openNote($0, locked: false) }, onNewNote: { newNote(locked: false) })
+                .nfEntrance(offset: CGSize(width: tabTransition.offset, height: 0))
+                .environment(\.nfRevealEpoch, tabEpochs[.notes] ?? 0)
         }
     }
 
     @ViewBuilder
     private var tabletSecondary: some View {
-        switch vm.activeTab {
-        case .folders:
-            FoldersView(vm: vm)
-        case .tags:
-            TagsView(vm: vm)
-        default:
-            settings
+        Group {
+            switch vm.activeTab {
+            case .folders:
+                FoldersView(vm: vm)
+            case .tags:
+                TagsView(vm: vm)
+            default:
+                settings
+            }
         }
+        .id(vm.activeTab)
+        .nfEntrance(offset: CGSize(width: tabTransition.offset, height: 0))
+        .environment(\.nfRevealEpoch, tabEpochs[vm.activeTab] ?? 0)
     }
 
     @ViewBuilder
@@ -260,6 +295,7 @@ struct NoteFlowRootShell: View {
         if let activeId = vm.activeNoteId, vm.notes.contains(where: { $0.id == activeId && $0.deletedAt == nil }) {
             editor(for: activeId, isTablet: true)
                 .id(activeId)
+                .nfEntrance(offset: CGSize(width: 0, height: 12), animation: NFMotion.standardEnter)
         } else {
             NFEmptyState(
                 systemImage: "square.and.pencil",

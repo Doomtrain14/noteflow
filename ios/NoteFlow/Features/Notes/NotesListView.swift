@@ -12,9 +12,14 @@ struct NotesListView: View {
     @State private var contentScrolled = false
     @State private var expandedHeaderHeight: CGFloat = 0
     @State private var collapsedGroups: Set<String> = []
+    @State private var scrollActivity = NFScrollActivity()
+    @State private var revealSearch = ""
+    @State private var deletingIds: Set<String> = []
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.nfAccent) private var accent
+    @Environment(\.nfRevealEpoch) private var revealEpoch
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var heading: String {
         if let section = vm.sections.first(where: { $0.id == vm.activeSectionId }) { return section.name }
@@ -68,7 +73,33 @@ struct NotesListView: View {
                 contentScrolled = false
             }
         }
+        .task(id: vm.searchQuery) {
+            // Search results replay the reveal once typing pauses, not on every keystroke.
+            let query = vm.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if query.isEmpty {
+                revealSearch = ""
+                return
+            }
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            revealSearch = query
+        }
         .background(NoteFlowColors.bgCanvas.ignoresSafeArea())
+    }
+
+    /// Changes whenever the cards should replay the bubble reveal (tab switch, layout, grouping,
+    /// sort, filters, search). Stays stable across syncs and returning from the editor.
+    private var revealKey: String {
+        [
+            String(revealEpoch),
+            vm.notesLayout.rawValue,
+            vm.notesGrouping.rawValue,
+            vm.sortOrder.rawValue,
+            vm.quickFilter.rawValue,
+            vm.activeSectionId ?? "-",
+            vm.activeTag ?? "-",
+            revealSearch,
+        ].joined(separator: "|")
     }
 
     // MARK: Header
@@ -270,8 +301,10 @@ struct NotesListView: View {
 
     // MARK: Content
 
-    private var cardContext: NoteCardContext {
-        NoteCardContext(
+    private func cardContext(positions: [String: Int]) -> NoteCardContext {
+        let key = revealKey
+        let activity = scrollActivity
+        return NoteCardContext(
             sections: vm.sections,
             dark: colorScheme == .dark,
             vaultUnlocked: vm.pinUnlocked,
@@ -279,9 +312,29 @@ struct NotesListView: View {
             accent: accent,
             selectedId: isTablet ? vm.activeNoteId : nil,
             resolveURL: vm.api.resolveFileURL,
-            onRestore: { id in vm.restoreNote(id) },
-            onDelete: { id in vm.permanentlyDeleteNote(id) }
+            onRestore: { id in exitThen(id) { vm.restoreNote(id) } },
+            onDelete: { id in exitThen(id) { vm.permanentlyDeleteNote(id) } },
+            revealKey: key,
+            revealPositions: positions,
+            isFastScrolling: { activity.isFast(revealKey: key) },
+            deletingIds: deletingIds
         )
+    }
+
+    /// Shrinks the card out first, then removes it so the list closes the gap.
+    private func exitThen(_ id: String, _ action: @escaping () -> Void) {
+        guard !deletingIds.contains(id) else { return }
+        NoteFlowHaptics.tap()
+        deletingIds.insert(id)
+        let delay: UInt64 = reduceMotion ? 150_000_000 : 210_000_000
+        let settle = reduceMotion ? NFMotion.quick : NFMotion.snappy
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: delay)
+            withAnimation(settle) {
+                action()
+                deletingIds.remove(id)
+            }
+        }
     }
 
     private func refresh() async {
@@ -292,7 +345,10 @@ struct NotesListView: View {
     private func listContent(_ groups: [NoteGroup]) -> some View {
         let layout = vm.notesLayout
         let grouped = vm.notesGrouping != .none
-        let context = cardContext
+        let positions = NFReveal.flatPositions(groups.map { group in
+            (id: group.id, items: collapsedGroups.contains(group.id) ? [] : group.notes.map(\.id))
+        })
+        let context = cardContext(positions: positions)
         let identity = "\(layout.rawValue)-\(vm.notesGrouping.rawValue)-\(vm.sortOrder.rawValue)"
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: layout == .timeline ? 0 : 14) {
@@ -322,13 +378,14 @@ struct NotesListView: View {
             .padding(.top, 6)
             .padding(.bottom, 28)
             .id(identity)
-            .transition(.opacity)
+            .transition(.opacity.animation(reduceMotion ? NFMotion.quick : NFMotion.layoutFade))
             .animation(springAnimation, value: collapsedGroups)
             .animation(springAnimation, value: groups.map(\.id))
         }
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await refresh() }
         .nfCollapseOnScroll($headerCollapsed, scrolled: $contentScrolled)
+        .nfTrackScrolling(scrollActivity)
     }
 
     private func toggleGroup(_ id: String) {
@@ -388,6 +445,13 @@ struct NotesGroupSection: View {
             if showHeader {
                 NoteGroupHeader(group: group, count: group.notes.count, collapsed: collapsed, pill: layout == .timeline, onToggle: onToggle)
                     .padding(.vertical, layout == .timeline ? 8 : 0)
+                    .nfBubbleReveal(
+                        itemKey: "header|\(group.id)",
+                        revealKey: context.revealKey,
+                        staggerIndex: group.notes.first.map { context.staggerIndex(group: group.id, item: $0.id) } ?? 0,
+                        style: .slideUp,
+                        isFastScrolling: context.isFastScrolling
+                    )
             }
             if !collapsed {
                 groupContent
@@ -403,19 +467,23 @@ struct NotesGroupSection: View {
             LazyVStack(spacing: 10) {
                 ForEach(group.notes) { note in
                     NoteCard(note: note, style: .list, context: context) { onOpen(note.id) }
+                        .nfNoteReveal(group: group.id, noteId: note.id, context: context)
                 }
             }
+            .animation(NFMotion.snappy, value: group.notes.map(\.id))
         case .grid2:
-            NotesMasonryGrid(notes: group.notes, columns: 2, style: .grid2, context: context, onOpen: onOpen)
+            NotesMasonryGrid(groupId: group.id, notes: group.notes, columns: 2, style: .grid2, context: context, onOpen: onOpen)
         case .grid3:
-            NotesMasonryGrid(notes: group.notes, columns: 3, style: .grid3, context: context, onOpen: onOpen)
+            NotesMasonryGrid(groupId: group.id, notes: group.notes, columns: 3, style: .grid3, context: context, onOpen: onOpen)
         case .timeline:
             NotesTimeline(
+                groupId: group.id,
                 items: NoteOrganizer.timelineItems(group.notes, order: sort, daySeparators: !showHeader && sort != .title),
                 sort: sort,
                 context: context,
                 onOpen: onOpen
             )
+            .animation(NFMotion.snappy, value: group.notes.map(\.id))
         }
     }
 }
@@ -423,6 +491,7 @@ struct NotesGroupSection: View {
 // MARK: - Masonry grid
 
 struct NotesMasonryGrid: View {
+    let groupId: String
     let notes: [Note]
     let columns: Int
     let style: NoteCardStyle
@@ -453,9 +522,11 @@ struct NotesMasonryGrid: View {
                 LazyVStack(spacing: 10) {
                     ForEach(distributed[index]) { note in
                         NoteCard(note: note, style: style, context: context) { onOpen(note.id) }
+                            .nfNoteReveal(group: groupId, noteId: note.id, context: context)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .top)
+                .animation(NFMotion.snappy, value: distributed[index].map(\.id))
             }
         }
     }
@@ -464,6 +535,7 @@ struct NotesMasonryGrid: View {
 // MARK: - Timeline
 
 struct NotesTimeline: View {
+    let groupId: String
     let items: [NoteTimelineItem]
     let sort: SortOrder
     let context: NoteCardContext
@@ -490,9 +562,28 @@ struct NotesTimeline: View {
                 .overlay(Capsule().strokeBorder(NoteFlowColors.borderSubtle, lineWidth: 1))
                 .padding(.top, 6)
                 .padding(.bottom, 10)
+                .nfBubbleReveal(
+                    itemKey: item.id,
+                    revealKey: context.revealKey,
+                    staggerIndex: separatorStagger(item.id),
+                    style: .slideUp,
+                    isFastScrolling: context.isFastScrolling
+                )
         case .note(let note):
             TimelineNoteRow(note: note, sort: sort, context: context) { onOpen(note.id) }
+                .nfNoteReveal(group: groupId, noteId: note.id, context: context)
         }
+    }
+
+    /// Separators rise in with the stagger of the note right below them.
+    private func separatorStagger(_ separatorId: String) -> Int {
+        guard let index = items.firstIndex(where: { $0.id == separatorId }) else { return 0 }
+        for next in items[index...] {
+            if case .note(let note) = next.kind {
+                return context.staggerIndex(group: groupId, item: note.id)
+            }
+        }
+        return 0
     }
 }
 

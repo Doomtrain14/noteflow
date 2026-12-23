@@ -290,4 +290,129 @@ final class NoteFlowTests: XCTestCase {
         )
         XCTAssertEqual(note.plainTextSummary, "Ship it Polish iOS and docs with code done")
     }
+
+    // MARK: Photo viewer
+
+    func testViewerPhotosKeepBlockOrderAndSkipBlankUrls() {
+        let client = PocketBaseClient(baseURL: "http://127.0.0.1:8090/", token: nil)
+        let blocks: [NoteBlock] = [
+            NoteBlock(id: "t", type: "text", content: "intro"),
+            NoteBlock(id: "p1", type: "photo", url: "/api/files/note_photos/r1/a.png", storagePath: "r1", caption: " Harbour "),
+            NoteBlock(id: "p2", type: "photo", url: "   ", caption: "missing"),
+            NoteBlock(id: "f", type: "file", url: "/api/files/note_attachments/f1/doc.pdf"),
+            NoteBlock(id: "p3", type: "photo", url: "https://cdn.example.com/b.jpg"),
+            NoteBlock(id: "p4", type: "photo", url: nil),
+        ]
+        let photos = NFPhotoViewerModel.photos(in: blocks, resolve: client.resolveFileURL)
+        XCTAssertEqual(photos.map(\.id), ["p1", "p3"])
+        XCTAssertEqual(photos[0].url.absoluteString, "http://127.0.0.1:8090/api/files/note_photos/r1/a.png")
+        XCTAssertEqual(photos[0].caption, "Harbour")
+        XCTAssertEqual(photos[1].url.absoluteString, "https://cdn.example.com/b.jpg")
+        XCTAssertEqual(photos[1].caption, "")
+        XCTAssertEqual(NFPhotoViewerModel.index(of: "p3", in: photos), 1)
+        XCTAssertEqual(NFPhotoViewerModel.index(of: "gone", in: photos), 0)
+        XCTAssertEqual(NFPhotoViewerModel.counterText(index: 1, count: 4), "2 / 4")
+        XCTAssertNil(NFPhotoViewerModel.counterText(index: 0, count: 1))
+        XCTAssertEqual(NFPhotoViewerModel.neighbours(of: 0, count: 3), [1])
+        XCTAssertEqual(NFPhotoViewerModel.neighbours(of: 1, count: 3), [0, 2])
+    }
+
+    func testZoomClampingKeepsImageEdgesOnScreen() {
+        XCTAssertEqual(NFZoomMath.clampScale(0.5), 1)
+        XCTAssertEqual(NFZoomMath.clampScale(2.2), 2.2, accuracy: 0.0001)
+        XCTAssertEqual(NFZoomMath.clampScale(9), 4)
+
+        let container = CGSize(width: 400, height: 800)
+        let fitted = NFZoomMath.fittedSize(image: CGSize(width: 1200, height: 800), in: container)
+        XCTAssertEqual(fitted.width, 400, accuracy: 0.001)
+        XCTAssertEqual(fitted.height, 266.667, accuracy: 0.001)
+
+        // At 2× the landscape photo is still shorter than the screen: horizontal travel only.
+        let twice = NFZoomMath.clampOffset(CGSize(width: 900, height: -300), scale: 2, container: container, content: fitted)
+        XCTAssertEqual(twice.width, 200, accuracy: 0.001)
+        XCTAssertEqual(twice.height, 0, accuracy: 0.001)
+        let atRest = NFZoomMath.clampOffset(CGSize(width: 50, height: 50), scale: 1, container: container, content: fitted)
+        XCTAssertEqual(atRest.width, 0, accuracy: 0.001)
+        XCTAssertEqual(atRest.height, 0, accuracy: 0.001)
+        let deep = NFZoomMath.clampOffset(CGSize(width: -2000, height: 2000), scale: 4, container: container, content: fitted)
+        XCTAssertEqual(deep.width, -600, accuracy: 0.001)
+        XCTAssertEqual(deep.height, 133.333, accuracy: 0.001)
+
+        // Double-tap 100 pt right of centre keeps that point under the finger.
+        let tap = NFZoomMath.doubleTapOffset(tap: CGPoint(x: 300, y: 400), container: container, content: fitted)
+        XCTAssertEqual(tap.width, -150, accuracy: 0.001)
+        XCTAssertEqual(tap.height, 0, accuracy: 0.001)
+        let edgeTap = NFZoomMath.doubleTapOffset(tap: CGPoint(x: 0, y: 400), container: container, content: fitted)
+        XCTAssertEqual(edgeTap.width, 300, accuracy: 0.001)
+
+        // Pinch anchor stays fixed: q·s + o is unchanged for the pinched point.
+        let anchor = CGPoint(x: 50, y: -20)
+        let base = CGSize(width: 10, height: 5)
+        let next = NFZoomMath.anchoredOffset(anchor: anchor, base: base, from: 2, to: 3)
+        let q = CGPoint(x: (anchor.x - base.width) / 2, y: (anchor.y - base.height) / 2)
+        XCTAssertEqual(q.x * 3 + next.width, anchor.x, accuracy: 0.001)
+        XCTAssertEqual(q.y * 3 + next.height, anchor.y, accuracy: 0.001)
+    }
+
+    func testSwipeDownDismissCurve() {
+        let rest = NFZoomMath.dismissMetrics(offsetY: 0)
+        XCTAssertEqual(rest.backdropAlpha, 1, accuracy: 0.0001)
+        XCTAssertEqual(rest.contentScale, 1, accuracy: 0.0001)
+        XCTAssertEqual(rest.chromeAlpha, 1, accuracy: 0.0001)
+        let half = NFZoomMath.dismissMetrics(offsetY: 224)
+        XCTAssertEqual(half.backdropAlpha, 0.61, accuracy: 0.0001)
+        XCTAssertEqual(half.contentScale, 0.93, accuracy: 0.0001)
+        XCTAssertEqual(half.chromeAlpha, 0, accuracy: 0.0001)
+        let far = NFZoomMath.dismissMetrics(offsetY: 5000)
+        XCTAssertEqual(far.backdropAlpha, 0.22, accuracy: 0.0001)
+        XCTAssertEqual(far.contentScale, 0.86, accuracy: 0.0001)
+        XCTAssertEqual(NFZoomMath.dismissMetrics(offsetY: -40).fraction, 0)
+        XCTAssertTrue(NFZoomMath.shouldDismiss(offsetY: 121, velocityY: 0))
+        XCTAssertFalse(NFZoomMath.shouldDismiss(offsetY: 80, velocityY: 100))
+        XCTAssertTrue(NFZoomMath.shouldDismiss(offsetY: 40, velocityY: 1500))
+        XCTAssertFalse(NFZoomMath.shouldDismiss(offsetY: 10, velocityY: 3000))
+    }
+
+    // MARK: Motion
+
+    func testRevealStaggerMatchesPiks() {
+        XCTAssertEqual(NFReveal.staggerIndex(forPosition: 0), 0)
+        XCTAssertEqual(NFReveal.staggerIndex(forPosition: 7), 7)
+        XCTAssertEqual(NFReveal.staggerIndex(forPosition: 14), 14)
+        XCTAssertEqual(NFReveal.staggerIndex(forPosition: 15), 0)
+        XCTAssertEqual(NFReveal.staggerIndex(forPosition: Int.max), 0)
+        XCTAssertEqual(NFReveal.staggerDelay(0), 0)
+        XCTAssertEqual(NFReveal.staggerDelay(1), 0.024, accuracy: 1e-9)
+        XCTAssertEqual(NFReveal.staggerDelay(14), 0.336, accuracy: 1e-9)
+        XCTAssertEqual(NFReveal.staggerDelay(15), 0)
+
+        // Flat positions run across groups; collapsed groups contribute nothing.
+        let positions = NFReveal.flatPositions([
+            (id: "pinned", items: ["a", "b"]),
+            (id: "collapsed", items: []),
+            (id: "rest", items: ["c", "a"]),
+        ])
+        XCTAssertEqual(positions.count, 4)
+        XCTAssertEqual(positions[NFReveal.positionKey(group: "pinned", item: "b")], 1)
+        XCTAssertEqual(positions[NFReveal.positionKey(group: "rest", item: "c")], 2)
+        XCTAssertEqual(positions[NFReveal.positionKey(group: "rest", item: "a")], 3)
+    }
+
+    func testRevealUsesFastVariantWhileScrollingOrForLateItems() {
+        let activity = NFScrollActivity()
+        let start = Date()
+        XCTAssertFalse(activity.isFast(revealKey: "k1", now: start))
+        XCTAssertFalse(activity.isFast(revealKey: "k1", now: start.addingTimeInterval(0.5)))
+        XCTAssertTrue(activity.isFast(revealKey: "k1", now: start.addingTimeInterval(1.2)))
+        // A new key (tab switch, layout change…) restarts the normal reveal.
+        XCTAssertFalse(activity.isFast(revealKey: "k2", now: start.addingTimeInterval(1.3)))
+        activity.isScrolling = true
+        XCTAssertTrue(activity.isFast(revealKey: "k2", now: start.addingTimeInterval(1.3)))
+    }
+
+    func testTabContentSlidesInFromTappedSide() {
+        XCTAssertEqual(NFMotion.tabSlideOffset(from: .notes, to: .settings), 24)
+        XCTAssertEqual(NFMotion.tabSlideOffset(from: .tags, to: .folders), -24)
+        XCTAssertEqual(NFMotion.tabSlideOffset(from: .locked, to: .locked), 0)
+    }
 }

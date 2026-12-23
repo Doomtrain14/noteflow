@@ -16,11 +16,13 @@ struct NoteEditorView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.nfAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var tagInput = ""
     @State private var showColors = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var showFileImporter = false
+    @State private var viewerRequest: NFViewerRequest?
 
     private var note: Note? { vm.notes.first { $0.id == noteId } }
 
@@ -39,6 +41,27 @@ struct NoteEditorView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(isTablet ? Visibility.automatic : Visibility.hidden, for: .tabBar)
+        .fullScreenCover(item: $viewerRequest) { request in
+            NFPhotoViewer(photos: request.photos, initialIndex: request.index, accent: accent) {
+                var instant = Transaction()
+                instant.disablesAnimations = true
+                withTransaction(instant) { viewerRequest = nil }
+            }
+        }
+    }
+
+    // MARK: Photo viewer
+
+    private func openViewer(_ blockId: String) {
+        guard let current = note else { return }
+        let photos = NFPhotoViewerModel.photos(in: current.blocks, resolve: vm.api.resolveFileURL)
+        guard !photos.isEmpty else { return }
+        NoteFlowHaptics.tap()
+        let request = NFViewerRequest(photos: photos, index: NFPhotoViewerModel.index(of: blockId, in: photos))
+        // The viewer runs its own open animation instead of the cover's slide-up.
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) { viewerRequest = request }
     }
 
     // MARK: Mutations (always applied to the latest copy of the note)
@@ -145,6 +168,13 @@ struct NoteEditorView: View {
             get: { note?.title ?? "" },
             set: { value in mutate { $0.title = value } }
         )
+        let photoOrder: [String: Int] = Dictionary(
+            NFPhotoViewerModel.photos(in: current.blocks, resolve: vm.api.resolveFileURL).enumerated().map { ($1.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let blockTransition: AnyTransition = reduceMotion
+            ? .opacity
+            : .opacity.combined(with: .scale(scale: 0.96, anchor: .top))
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if showColors {
@@ -162,8 +192,8 @@ struct NoteEditorView: View {
                 metaRow(current)
 
                 ForEach(current.blocks) { block in
-                    blockView(block)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    blockView(block, photoOrder: photoOrder)
+                        .transition(blockTransition)
                 }
             }
             .padding(.horizontal, 18)
@@ -171,7 +201,7 @@ struct NoteEditorView: View {
             .padding(.bottom, 24)
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
-            .animation(.spring(response: 0.38, dampingFraction: 0.85), value: current.blocks.map(\.id))
+            .animation(reduceMotion ? NFMotion.quick : .easeOut(duration: 0.2), value: current.blocks.map(\.id))
             .animation(.spring(response: 0.32, dampingFraction: 0.85), value: showColors)
         }
         .scrollDismissesKeyboard(.interactively)
@@ -180,6 +210,7 @@ struct NoteEditorView: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 6)
                 .padding(.bottom, 8)
+                .nfEntrance(offset: CGSize(width: 0, height: 16), delay: 0.08, animation: NFMotion.snappy)
         }
         .background {
             ZStack {
@@ -225,8 +256,14 @@ struct NoteEditorView: View {
     private func editorToolbar(_ current: Note) -> some ToolbarContent {
         ToolbarItem(placement: .principal) {
             let status = statusInfo()
-            NFChip(text: status.text, systemImage: status.icon, tint: status.tint)
-                .accessibilityIdentifier("saveStatus")
+            ZStack {
+                NFChip(text: status.text, systemImage: status.icon, tint: status.tint)
+                    .id(status.text)
+                    .transition(.opacity)
+            }
+            .animation(NFMotion.quick, value: status.text)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("saveStatus")
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button {
@@ -479,7 +516,7 @@ struct NoteEditorView: View {
     // MARK: Blocks
 
     @ViewBuilder
-    private func blockView(_ block: NoteBlock) -> some View {
+    private func blockView(_ block: NoteBlock, photoOrder: [String: Int]) -> some View {
         switch block.type {
         case "text":
             textBlock(block)
@@ -490,7 +527,7 @@ struct NoteEditorView: View {
         case "code":
             codeBlock(block)
         case "photo":
-            photoBlock(block)
+            photoBlock(block, order: photoOrder[block.id])
         case "file":
             fileBlock(block)
         default:
@@ -607,6 +644,7 @@ struct NoteEditorView: View {
                     .font(.system(size: 21, weight: .regular))
                     .foregroundStyle(item.checked ? accent : NoteFlowColors.muted)
                     .contentTransition(.symbolEffect(.replace))
+                    .nfPop(trigger: item.checked)
                     .frame(width: 30, height: 30)
                     .contentShape(Rectangle())
             }
@@ -617,6 +655,7 @@ struct NoteEditorView: View {
                 .font(.noteflow(15))
                 .strikethrough(item.checked, color: NoteFlowColors.muted)
                 .foregroundStyle(item.checked ? NoteFlowColors.muted : NoteFlowColors.ink)
+                .animation(NFMotion.quick, value: item.checked)
                 .tint(accent)
                 .submitLabel(.next)
                 .onSubmit {
@@ -746,24 +785,51 @@ struct NoteEditorView: View {
         .nfCard(background: NoteFlowColors.bgElevated)
     }
 
-    private func photoBlock(_ block: NoteBlock) -> some View {
+    private func photoBlock(_ block: NoteBlock, order: Int?) -> some View {
         let captionBinding = Binding<String>(
             get: { block.caption ?? "" },
             set: { value in mutateBlock(block.id) { $0.caption = value } }
         )
+        let caption = (block.caption ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topTrailing) {
                 if let url = vm.api.resolveFileURL(block.url) {
-                    AsyncImage(url: url) { img in
-                        img.resizable().scaledToFill()
-                    } placeholder: {
-                        ProgressView()
-                            .tint(accent)
-                            .frame(maxWidth: .infinity, minHeight: 160)
+                    Button {
+                        openViewer(block.id)
+                    } label: {
+                        NFRemoteImage(url: url, maxPixel: NFImageSize.inline) { phase in
+                            ZStack {
+                                switch phase {
+                                case .loading:
+                                    ProgressView()
+                                        .tint(accent)
+                                        .frame(maxWidth: .infinity, minHeight: 160)
+                                case .success(let image):
+                                    Image(uiImage: image)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .transition(.opacity)
+                                case .failure:
+                                    VStack(spacing: 6) {
+                                        Image(systemName: "photo.badge.exclamationmark")
+                                            .font(.system(size: 22))
+                                        Text("Couldn't load photo")
+                                            .font(.noteflow(12.5, weight: .medium))
+                                    }
+                                    .foregroundStyle(NoteFlowColors.muted)
+                                    .frame(maxWidth: .infinity, minHeight: 160)
+                                    .background(NoteFlowColors.bgElevated)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(maxHeight: 280)
+                        .clipped()
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity)
-                    .frame(maxHeight: 280)
-                    .clipped()
+                    .buttonStyle(NFPressStyle(scale: 0.985))
+                    .accessibilityLabel(caption.isEmpty ? "Open photo" : "Open photo: \(caption)")
+                    .accessibilityIdentifier("notePhoto-\(order ?? -1)")
                 }
                 removeButton(block.id)
                     .background(.ultraThinMaterial, in: Circle())

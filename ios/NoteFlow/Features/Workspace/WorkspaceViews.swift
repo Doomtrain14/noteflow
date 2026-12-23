@@ -6,6 +6,7 @@ struct FoldersView: View {
     @ObservedObject var vm: NoteFlowViewModel
     @State private var newName = ""
     @Environment(\.nfAccent) private var accent
+    @Environment(\.nfRevealEpoch) private var revealEpoch
 
     var body: some View {
         let trimmed = newName.trimmingCharacters(in: .whitespaces)
@@ -30,8 +31,9 @@ struct FoldersView: View {
                     onOpen: { open(sectionId: nil) },
                     onDelete: nil
                 )
+                .nfBubbleReveal(itemKey: "folder|all", revealKey: "folders-\(revealEpoch)", staggerIndex: 0)
 
-                ForEach(vm.sections) { section in
+                ForEach(Array(vm.sections.enumerated()), id: \.element.id) { index, section in
                     let count = vm.activeNotes.filter { $0.sectionId == section.id }.count
                     folderRow(
                         icon: "folder.fill",
@@ -40,14 +42,19 @@ struct FoldersView: View {
                         onOpen: { open(sectionId: section.id) },
                         onDelete: { vm.deleteSection(section.id) }
                     )
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .nfBubbleReveal(
+                        itemKey: "folder|\(section.id)",
+                        revealKey: "folders-\(revealEpoch)",
+                        staggerIndex: NFReveal.staggerIndex(forPosition: index + 1)
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.42)))
                 }
             }
             .padding(16)
             .padding(.bottom, 24)
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
-            .animation(.spring(response: 0.38, dampingFraction: 0.85), value: vm.sections.map(\.id))
+            .animation(NFMotion.snappy, value: vm.sections.map(\.id))
         }
         .scrollDismissesKeyboard(.interactively)
         .background(NoteFlowColors.bgCanvas.ignoresSafeArea())
@@ -106,6 +113,7 @@ struct FoldersView: View {
 struct TagsView: View {
     @ObservedObject var vm: NoteFlowViewModel
     @Environment(\.nfAccent) private var accent
+    @Environment(\.nfRevealEpoch) private var revealEpoch
 
     var body: some View {
         let tags = vm.allTags
@@ -121,8 +129,13 @@ struct TagsView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 40)
                 } else {
-                    ForEach(tags, id: \.tag) { item in
+                    ForEach(Array(tags.enumerated()), id: \.element.tag) { index, item in
                         tagRow(tag: item.tag, count: item.count, maxCount: maxCount)
+                            .nfBubbleReveal(
+                                itemKey: "tag|\(item.tag)",
+                                revealKey: "tags-\(revealEpoch)",
+                                staggerIndex: NFReveal.staggerIndex(forPosition: index)
+                            )
                     }
                 }
             }
@@ -179,8 +192,9 @@ struct LockedVaultView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.nfAccent) private var accent
+    @Environment(\.nfRevealEpoch) private var revealEpoch
 
-    private var cardContext: NoteCardContext {
+    private func cardContext(positions: [String: Int]) -> NoteCardContext {
         NoteCardContext(
             sections: vm.sections,
             dark: colorScheme == .dark,
@@ -190,7 +204,9 @@ struct LockedVaultView: View {
             selectedId: isTablet ? vm.activeNoteId : nil,
             resolveURL: vm.api.resolveFileURL,
             onRestore: { _ in },
-            onDelete: { _ in }
+            onDelete: { _ in },
+            revealKey: "locked-\(revealEpoch)-\(vm.pinUnlocked)",
+            revealPositions: positions
         )
     }
 
@@ -258,9 +274,11 @@ struct LockedVaultView: View {
                     .padding(.top, 16)
             }
 
-            let context = cardContext
-            ForEach(NoteOrganizer.sorted(vm.lockedNotes, by: vm.sortOrder)) { note in
+            let sorted = NoteOrganizer.sorted(vm.lockedNotes, by: vm.sortOrder)
+            let context = cardContext(positions: NFReveal.flatPositions([(id: "locked", items: sorted.map(\.id))]))
+            ForEach(sorted) { note in
                 NoteCard(note: note, style: .list, context: context) { onOpenNote(note.id) }
+                    .nfNoteReveal(group: "locked", noteId: note.id, context: context)
             }
         }
     }

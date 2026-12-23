@@ -10,19 +10,27 @@ struct SettingsView: View {
     @State private var checkingServer = false
     @State private var confirmCloudSwitch = false
     @Environment(\.nfAccent) private var accent
+    @Environment(\.nfRevealEpoch) private var revealEpoch
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let themeOrder: [NoteFlowThemeMode] = [.light, .dark, .system]
 
     var body: some View {
+        let revealKey = "settings-\(revealEpoch)"
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 NFScreenHeader(title: "Settings")
                     .padding(.bottom, 2)
                 accountCard
+                    .nfBubbleReveal(itemKey: "account", revealKey: revealKey, staggerIndex: 0, style: .subtle)
                 appearanceCard
+                    .nfBubbleReveal(itemKey: "appearance", revealKey: revealKey, staggerIndex: 1, style: .subtle)
                 securityCard
+                    .nfBubbleReveal(itemKey: "security", revealKey: revealKey, staggerIndex: 2, style: .subtle)
                 syncCard
+                    .nfBubbleReveal(itemKey: "sync", revealKey: revealKey, staggerIndex: 3, style: .subtle)
                 versionLabel
+                    .nfBubbleReveal(itemKey: "version", revealKey: revealKey, staggerIndex: 4, style: .subtle)
             }
             .padding(16)
             .padding(.bottom, 24)
@@ -104,8 +112,10 @@ struct SettingsView: View {
         Binding(
             get: { vm.themeMode },
             set: { mode in
+                guard mode != vm.themeMode else { return }
                 NoteFlowHaptics.tick()
-                withAnimation(.easeInOut(duration: 0.25)) { vm.setThemeMode(mode) }
+                NFMotion.crossFadeWindow(reduceMotion: reduceMotion)
+                vm.setThemeMode(mode)
             }
         )
     }
@@ -142,7 +152,9 @@ struct SettingsView: View {
     private func accentSwatch(_ preset: NoteFlowAccentPreset) -> some View {
         let selected = vm.accentHex.caseInsensitiveCompare(preset.hex) == .orderedSame
         return Button {
+            guard !selected else { return }
             NoteFlowHaptics.tick()
+            NFMotion.crossFadeWindow(reduceMotion: reduceMotion)
             withAnimation(.easeOut(duration: 0.2)) { vm.setAccentHex(preset.hex) }
         } label: {
             Circle()
