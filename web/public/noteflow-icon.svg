@@ -1,75 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- Master NoteFlow icon. scripts/generate-icons.mjs derives every platform asset from the
-       BG / FG marker sections, so keep both markers intact when editing. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024"><rect width="64" height="64" rx="14" fill="#FFFFFF"/><rect x=".35" y=".35" width="63.3" height="63.3" rx="13.65" fill="none" stroke="#0F131A" stroke-opacity=".08" stroke-width=".7"/><g transform="translate(32 32) scale(1) translate(-32 -32)">
   <defs>
-    <clipPath id="nfRound">
-      <rect width="1024" height="1024" rx="200" ry="200"/>
-    </clipPath>
-    <linearGradient id="nfBg" x1="96" y1="40" x2="928" y2="1000" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#5E9BFF"/>
-      <stop offset="0.52" stop-color="#3F63F2"/>
-      <stop offset="1" stop-color="#2B32A8"/>
+    <linearGradient id="nfBlue" x1=".15" y1="0" x2=".85" y2="1">
+      <stop stop-color="#4D90FF"/>
+      <stop offset="1" stop-color="#2563EB"/>
     </linearGradient>
-    <radialGradient id="nfGlowTeal" cx="900" cy="930" r="620" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2DD4BF" stop-opacity="0.78"/>
-      <stop offset="0.55" stop-color="#14B8A6" stop-opacity="0.22"/>
-      <stop offset="1" stop-color="#14B8A6" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="nfGlowHi" cx="170" cy="90" r="560" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="nfSheet" x1="300" y1="230" x2="760" y2="830" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#EAF0FF"/>
+    <linearGradient id="nfCoral" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#FF7A5C"/>
+      <stop offset="1" stop-color="#F1403C"/>
     </linearGradient>
-    <linearGradient id="nfFold" x1="652" y1="230" x2="760" y2="338" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#D6E3FF"/>
-      <stop offset="1" stop-color="#9CB7FF"/>
-    </linearGradient>
-    <linearGradient id="nfFlow" x1="236" y1="760" x2="812" y2="660" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FB7185"/>
-      <stop offset="0.55" stop-color="#F43F5E"/>
-      <stop offset="1" stop-color="#F59E0B"/>
-    </linearGradient>
-    <filter id="nfShadow" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="22"/>
-    </filter>
   </defs>
-  <g clip-path="url(#nfRound)">
-  <!--BG-->
-  <rect width="1024" height="1024" fill="url(#nfBg)"/>
-  <rect width="1024" height="1024" fill="url(#nfGlowTeal)"/>
-  <rect width="1024" height="1024" fill="url(#nfGlowHi)"/>
-  <!--/BG-->
-  <!--FG-->
-  <g>
-    <!-- Glass back sheet -->
-    <rect x="262" y="206" width="452" height="584" rx="34" transform="rotate(-9 488 498)"
-          fill="#FFFFFF" fill-opacity="0.2" stroke="#FFFFFF" stroke-opacity="0.5" stroke-width="5"/>
-    <!-- Soft shadow under the front sheet -->
-    <path d="M336 252 H652 L762 362 V800 Q762 834 728 834 H336 Q302 834 302 800 V286 Q302 252 336 252 Z"
-          fill="#0B1460" fill-opacity="0.34" filter="url(#nfShadow)"/>
-    <!-- Front note sheet with folded corner -->
-    <path d="M334 222 H650 L760 332 V786 Q760 820 726 820 H334 Q300 820 300 786 V256 Q300 222 334 222 Z"
-          fill="url(#nfSheet)"/>
-    <path d="M650 222 V302 Q650 332 680 332 H760 Z" fill="url(#nfFold)"/>
-    <!-- Title + text lines -->
-    <rect x="362" y="300" width="212" height="44" rx="10" fill="#448AFF"/>
-    <rect x="362" y="384" width="306" height="24" rx="8" fill="#0F131A" fill-opacity="0.14"/>
-    <rect x="362" y="432" width="244" height="24" rx="8" fill="#0F131A" fill-opacity="0.1"/>
-    <!-- Checklist rows -->
-    <rect x="362" y="500" width="50" height="50" rx="10" fill="#10B981"/>
-    <path d="M375 526 L388 539 L401 513" fill="none" stroke="#FFFFFF" stroke-width="9"
-          stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="436" y="513" width="214" height="24" rx="8" fill="#0F131A" fill-opacity="0.16"/>
-    <rect x="364.5" y="580.5" width="45" height="45" rx="9" fill="none" stroke="#94A3B8" stroke-width="5"/>
-    <rect x="436" y="591" width="168" height="24" rx="8" fill="#0F131A" fill-opacity="0.1"/>
-    <!-- Flow stroke -->
-    <path d="M238 770 C 360 640, 470 860, 600 742 S 760 640, 808 672" fill="none"
-          stroke="url(#nfFlow)" stroke-width="40" stroke-linecap="round"/>
-    <circle cx="808" cy="672" r="12" fill="#FFFFFF" fill-opacity="0.9"/>
-  </g>
-  <!--/FG-->
-  </g>
-</svg>
+  <ellipse cx="32" cy="58.6" rx="12" ry="2.4" fill="#2563EB" opacity=".18"/>
+  <path fill="url(#nfBlue)" d="M21 8H38.5L51 20.5V46a8 8 0 0 1-8 8H21a8 8 0 0 1-8-8V16a8 8 0 0 1 8-8Z"/>
+  <path fill="url(#nfCoral)" d="M38.5 8L51 20.5H43.5a5 5 0 0 1-5-5Z"/>
+  <rect x="20" y="24" width="24" height="5" rx="2.5" fill="#fff"/>
+  <rect x="20" y="33" width="24" height="5" rx="2.5" fill="#fff"/>
+  <rect x="20" y="42" width="14" height="5" rx="2.5" fill="#fff"/>
+</g></svg>

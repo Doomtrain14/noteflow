@@ -16,9 +16,12 @@ test('pb_schema.json defines all required collections with valid JSON', () => {
 
   const notes = collections.find(c => c.name === 'notes');
   const fieldNames = new Set(notes.fields.map(f => f.name));
-  for (const required of ['user', 'title', 'blocks', 'tags', 'color', 'is_pinned', 'locked', 'section', 'deleted_at', 'share_token', 'share_can_edit']) {
+  for (const required of ['user', 'title', 'blocks', 'tags', 'color', 'is_pinned', 'locked', 'section', 'deleted_at', 'share_token', 'share_can_edit', 'created', 'updated']) {
     assert.ok(fieldNames.has(required), `notes missing field ${required}`);
   }
+  const updated = notes.fields.find(f => f.name === 'updated');
+  assert.equal(updated.type, 'autodate');
+  assert.equal(updated.onUpdate, true);
 });
 
 test('collection access rules enforce owner scoping and shared-note access', () => {

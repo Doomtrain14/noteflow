@@ -9,6 +9,7 @@ RUN wget -q \
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates
 COPY --from=fetch /pb/pocketbase /pb/pocketbase
+COPY pb_migrations /pb/pb_migrations
 COPY pocketbase-entrypoint.sh /pb/entrypoint.sh
 RUN sed -i 's/\r$//' /pb/entrypoint.sh && chmod +x /pb/entrypoint.sh
 WORKDIR /pb

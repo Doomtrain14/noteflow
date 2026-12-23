@@ -31,7 +31,7 @@ android {
         versionName = appVersionName
         val serverUrl = (project.findProperty("NOTEFLOW_SERVER_URL") as? String)
             ?: System.getenv("NOTEFLOW_SERVER_URL")
-            ?: "https://noteflow.doomtrain.org"
+            ?: "https://notes.doomtrain.org"
         buildConfigField("String", "NOTEFLOW_SERVER_URL", "\"$serverUrl\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

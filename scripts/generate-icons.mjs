@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Renders every platform icon from assets/icon/noteflow-icon-master.svg.
+// Renders every platform icon from assets/icon/noteflow-mark.svg (+ noteflow-mark-mono.svg).
 // Usage (repo root): npm install && npm run icons
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,16 +7,21 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const master = fs.readFileSync(path.join(root, 'assets/icon/noteflow-icon-master.svg'), 'utf8');
+const inner = file => {
+  const svg = fs.readFileSync(path.join(root, 'assets/icon', file), 'utf8');
+  return svg.replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
+};
+const mark = inner('noteflow-mark.svg');
+const mono = inner('noteflow-mark-mono.svg');
 
-function variant({ background = true, foreground = true, rounded = false } = {}) {
-  let svg = master;
-  if (!background) svg = svg.replace(/<!--BG-->[\s\S]*?<!--\/BG-->/, '');
-  if (!foreground) svg = svg.replace(/<!--FG-->[\s\S]*?<!--\/FG-->/, '');
-  svg = svg
-    .replace('<!--CLIP-START-->', rounded ? '<g clip-path="url(#nfRound)">' : '')
-    .replace('<!--CLIP-END-->', rounded ? '</g>' : '');
-  return svg;
+/** Wraps the mark in a 64×64 canvas: optional background tile, mark scaled about the centre. */
+function compose({ art = mark, background = null, radius = 0, hairline = false, scale = 1, fill = null } = {}) {
+  const bg = background
+    ? `<rect width="64" height="64" rx="${radius}" fill="${background}"/>` +
+      (hairline ? `<rect x=".35" y=".35" width="63.3" height="63.3" rx="${Math.max(0, radius - 0.35)}" fill="none" stroke="#0F131A" stroke-opacity=".08" stroke-width=".7"/>` : '')
+    : '';
+  const tinted = fill ? `<g fill="${fill}">${art.replace(/fill="white"/g, '')}</g>` : art;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024">${bg}<g transform="translate(32 32) scale(${scale}) translate(-32 -32)">${tinted}</g></svg>`;
 }
 
 function out(rel) {
@@ -25,54 +30,69 @@ function out(rel) {
   return p;
 }
 
-async function render(svg, size) {
-  return sharp(Buffer.from(svg), { density: 144 }).resize(size, size).png().toBuffer();
-}
-
-async function writePng(svg, size, rel, { opaque = false } = {}) {
-  let img = sharp(await render(svg, size));
-  if (opaque) img = img.flatten({ background: '#3F63F2' }).removeAlpha();
+async function writePng(svg, size, rel, { flatten = null } = {}) {
+  let img = sharp(Buffer.from(svg), { density: 144 }).resize(size, size);
+  if (flatten) img = img.flatten({ background: flatten }).removeAlpha();
   await img.png().toFile(out(rel));
   console.log(`✓ ${rel} (${size}px)`);
 }
 
-// Android adaptive foreground: artwork shrunk into the 66dp safe zone of the 108dp canvas.
-async function writeAdaptiveForeground(size, rel) {
-  const inner = Math.round(size * 0.8);
-  const pad = Math.floor((size - inner) / 2);
-  const art = await render(variant({ background: false }), inner);
-  await sharp({ create: { width: size, height: size, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
-    .composite([{ input: art, left: pad, top: pad }])
-    .png()
-    .toFile(out(rel));
-  console.log(`✓ ${rel} (${size}px foreground)`);
-}
+const tile = compose({ background: '#FFFFFF', radius: 14, hairline: true });
+const square = compose({ background: '#FFFFFF' });
 
-const full = variant();
-const rounded = variant({ rounded: true });
-const backgroundOnly = variant({ foreground: false });
-
-fs.writeFileSync(out('assets/icon/noteflow-icon.svg'), rounded);
-fs.writeFileSync(out('web/public/noteflow-icon.svg'), rounded);
+fs.writeFileSync(out('assets/icon/noteflow-icon.svg'), tile);
+fs.writeFileSync(out('web/public/noteflow-icon.svg'), tile);
 console.log('✓ assets/icon/noteflow-icon.svg + web/public/noteflow-icon.svg');
 
 // Web / PWA
-await writePng(rounded, 32, 'web/public/icons/favicon-32.png');
-await writePng(rounded, 192, 'web/public/icons/icon-192.png');
-await writePng(rounded, 512, 'web/public/icons/icon-512.png');
-await writePng(full, 512, 'web/public/icons/maskable-512.png', { opaque: true });
-await writePng(full, 180, 'web/public/icons/apple-touch-icon.png', { opaque: true });
+await writePng(compose({ background: '#FFFFFF', radius: 14, hairline: true, scale: 1.12 }), 32, 'web/public/icons/favicon-32.png');
+await writePng(tile, 192, 'web/public/icons/icon-192.png');
+await writePng(tile, 512, 'web/public/icons/icon-512.png');
+await writePng(compose({ background: '#FFFFFF', scale: 0.78 }), 512, 'web/public/icons/maskable-512.png', { flatten: '#FFFFFF' });
+await writePng(square, 180, 'web/public/icons/apple-touch-icon.png', { flatten: '#FFFFFF' });
 
-// iOS (App Store icon must be opaque; iOS applies its own mask)
-await writePng(full, 1024, 'ios/NoteFlow/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png', { opaque: true });
-await writePng(rounded, 512, 'ios/NoteFlow/Resources/Assets.xcassets/AppLogo.imageset/AppLogo.png');
+// iOS: light (opaque), dark (transparent so iOS supplies its dark backdrop), tinted (grayscale on black)
+const iosIcons = 'ios/NoteFlow/Resources/Assets.xcassets/AppIcon.appiconset';
+await writePng(square, 1024, `${iosIcons}/AppIcon.png`, { flatten: '#FFFFFF' });
+await writePng(compose(), 1024, `${iosIcons}/AppIcon-Dark.png`);
+await writePng(compose({ art: mono, fill: '#EDEDED' }), 1024, `${iosIcons}/AppIcon-Tinted.png`, { flatten: '#000000' });
+fs.writeFileSync(
+  out(`${iosIcons}/Contents.json`),
+  JSON.stringify(
+    {
+      images: [
+        { filename: 'AppIcon.png', idiom: 'universal', platform: 'ios', size: '1024x1024' },
+        { appearances: [{ appearance: 'luminosity', value: 'dark' }], filename: 'AppIcon-Dark.png', idiom: 'universal', platform: 'ios', size: '1024x1024' },
+        { appearances: [{ appearance: 'luminosity', value: 'tinted' }], filename: 'AppIcon-Tinted.png', idiom: 'universal', platform: 'ios', size: '1024x1024' },
+      ],
+      info: { author: 'xcode', version: 1 },
+    },
+    null,
+    2
+  ) + '\n'
+);
+const legacyIos = path.join(root, iosIcons, 'AppIcon-1024.png');
+if (fs.existsSync(legacyIos)) fs.rmSync(legacyIos);
+await writePng(tile, 512, 'ios/NoteFlow/Resources/Assets.xcassets/AppLogo.imageset/AppLogo.png');
 
-// Android adaptive launcher icon + in-app logo
+// Android adaptive launcher icon (white background, mark inside the 66dp safe zone, themed monochrome)
 const densities = { mdpi: 108, hdpi: 162, xhdpi: 216, xxhdpi: 324, xxxhdpi: 432 };
 for (const [density, size] of Object.entries(densities)) {
-  await writePng(backgroundOnly, size, `android/app/src/main/res/mipmap-${density}/ic_launcher_background.png`, { opaque: true });
-  await writeAdaptiveForeground(size, `android/app/src/main/res/mipmap-${density}/ic_launcher_foreground.png`);
+  const dir = `android/app/src/main/res/mipmap-${density}`;
+  await writePng(compose({ background: '#FFFFFF', art: '' }), size, `${dir}/ic_launcher_background.png`, { flatten: '#FFFFFF' });
+  await writePng(compose({ scale: 0.66 }), size, `${dir}/ic_launcher_foreground.png`);
+  await writePng(compose({ art: mono, scale: 0.66 }), size, `${dir}/ic_launcher_monochrome.png`);
 }
-await writePng(rounded, 512, 'android/app/src/main/res/drawable-nodpi/noteflow_logo.png');
+const adaptive = `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@mipmap/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
+</adaptive-icon>
+`;
+for (const name of ['ic_launcher', 'ic_launcher_round']) {
+  fs.writeFileSync(out(`android/app/src/main/res/mipmap-anydpi-v26/${name}.xml`), adaptive);
+}
+await writePng(tile, 512, 'android/app/src/main/res/drawable-nodpi/noteflow_logo.png');
 
 console.log('\nAll NoteFlow icons generated.');

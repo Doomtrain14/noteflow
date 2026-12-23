@@ -15,34 +15,47 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: macOS runner label (macos-15-intel runs Xcode 26 + iOS 26 SDK with fast queue)
+        description: macOS runner label (xcode-27 = GitHub-hosted Xcode 27 / iOS 27 SDK image)
         required: false
-        default: macos-15-intel
+        default: xcode-27
   workflow_call:
     inputs:
       runner:
         description: macOS runner label
         required: false
         type: string
-        default: macos-15-intel
+        default: xcode-27
 
 jobs:
   build-ipa:
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select latest Xcode 27 or Xcode 26
+      - name: Select and verify Xcode 27 & iOS SDK 27
         run: |
           major=$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)
-          if [ "$major" -lt 26 ]; then
-            pick=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ "$major" -lt 27 ]; then
+            pick=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true)
+            if [ -z "$pick" ]; then
+              pick=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1 || true)
+            fi
             if [ -n "$pick" ]; then sudo xcode-select -s "$pick"; fi
+          fi
+          xcode_ver=$(xcodebuild -version | head -1)
+          xcode_major=$(echo "$xcode_ver" | awk '{print $2}' | cut -d. -f1)
+          sdk_ver=$(xcrun --sdk iphoneos --show-sdk-version)
+          sdk_major=$(echo "$sdk_ver" | cut -d. -f1)
+          echo "Selected ${xcode_ver} with iOS SDK ${sdk_ver}"
+          if [ "$xcode_major" -lt 27 ] || [ "$sdk_major" -lt 27 ]; then
+            echo "::error::Xcode 27+ and iOS SDK 27+ are required (found ${xcode_ver}, SDK ${sdk_ver})"
+            exit 1
           fi
 
       - name: Print Xcode & Swift version
         run: |
           xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
           swift --version
 
       - name: Install XcodeGen
@@ -59,7 +72,7 @@ jobs:
         run: |
           chmod +x ios/sync-version.sh
           ./ios/sync-version.sh
-          SERVER_URL="${SECRET_SERVER_URL:-https://noteflow.doomtrain.org}"
+          SERVER_URL="${SECRET_SERVER_URL:-https://notes.doomtrain.org}"
           BUNDLE_ID="${SECRET_BUNDLE_ID:-com.noteflow.app}"
           python3 - "$SERVER_URL" "$BUNDLE_ID" <<'PY'
           import pathlib, re, sys

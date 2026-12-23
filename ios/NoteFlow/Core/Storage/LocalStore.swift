@@ -18,7 +18,7 @@ final class LocalStore {
            !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return normalizeServerURL(raw)
         }
-        return "https://noteflow.doomtrain.org"
+        return "https://notes.doomtrain.org"
     }
 
     static func normalizeServerURL(_ raw: String) -> String {

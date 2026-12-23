@@ -27,7 +27,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: NoteFlow/NoteFlow.entitlements
-        NOTEFLOW_SERVER_URL: https://noteflow.doomtrain.org
+        NOTEFLOW_SERVER_URL: https://notes.doomtrain.org
       configs:
         Release:
           DEPLOYMENT_POSTPROCESSING: YES

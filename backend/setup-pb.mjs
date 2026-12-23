@@ -26,6 +26,12 @@ export const NOTES_RULES = {
 
 export const UUID_ID_COLLECTIONS = ['notes', 'sections', 'note_photos', 'note_attachments'];
 
+/** Server-managed timestamps (also backfilled for existing data by pb_migrations/1799000000_note_timestamps.js). */
+export const TIMESTAMP_FIELDS = [
+  { name: 'created', type: 'autodate', onCreate: true, onUpdate: false },
+  { name: 'updated', type: 'autodate', onCreate: true, onUpdate: true },
+];
+
 async function ensureUserField(base, usersId, headers, usersCol, fieldSpec) {
   const existing = usersCol.fields ?? [];
   if (existing.some(f => f.name === fieldSpec.name)) {
@@ -174,13 +180,16 @@ export async function runSetup(base = BASE, adminEmail = email, adminPassword = 
   let sectionsId;
   if (byName['sections']) {
     sectionsId = byName['sections'].id;
+    const sectionsFresh = await fetch(`${base}/api/collections/${sectionsId}`, { headers }).then(r => r.json());
+    const sectionFields = sectionsFresh.fields ?? [];
+    const missingStamps = TIMESTAMP_FIELDS.filter(t => !sectionFields.some(f => f.name === t.name));
     const res = await fetch(`${base}/api/collections/${sectionsId}`, {
       method: 'PATCH',
       headers,
-      body: JSON.stringify(USER_RULES),
+      body: JSON.stringify(missingStamps.length > 0 ? { ...USER_RULES, fields: [...sectionFields, ...missingStamps] } : USER_RULES),
     });
     if (!res.ok) throw new Error(`sections patch: ${JSON.stringify(await res.json())}`);
-    console.log('✓ Patched sections collection rules');
+    console.log(`✓ Patched sections collection rules${missingStamps.length > 0 ? ' and timestamps' : ''}`);
   } else {
     const res = await fetch(`${base}/api/collections`, {
       method: 'POST',
@@ -191,6 +200,7 @@ export async function runSetup(base = BASE, adminEmail = email, adminPassword = 
         fields: [
           { name: 'user', type: 'relation', required: true, collectionId: usersId, cascadeDelete: true, maxSelect: 1 },
           { name: 'name', type: 'text', required: true },
+          ...TIMESTAMP_FIELDS,
         ],
         ...USER_RULES,
       }),
@@ -228,6 +238,9 @@ export async function runSetup(base = BASE, adminEmail = email, adminPassword = 
     }
     if (!existingFields.some(f => f.name === 'share_can_edit')) {
       fieldsToAdd.push({ name: 'share_can_edit', type: 'bool', required: false });
+    }
+    for (const field of TIMESTAMP_FIELDS) {
+      if (!existingFields.some(f => f.name === field.name)) fieldsToAdd.push(field);
     }
 
     if (fieldsToAdd.length > 0) {
@@ -268,6 +281,7 @@ export async function runSetup(base = BASE, adminEmail = email, adminPassword = 
           { name: 'deleted_at', type: 'date', required: false },
           { name: 'share_token', type: 'text', required: false },
           { name: 'share_can_edit', type: 'bool', required: false },
+          ...TIMESTAMP_FIELDS,
         ],
         ...NOTES_RULES,
       }),
