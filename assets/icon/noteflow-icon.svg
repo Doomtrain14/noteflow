@@ -8,9 +8,9 @@
     <!-- Cuts the nib's slit, breather hole and collar gap out of the white glyph -->
     <mask id="cut">
       <rect width="512" height="512" fill="#fff"/>
-      <rect x="120" y="318" width="60" height="8" fill="#000"/>
-      <circle cx="150" cy="358" r="8" fill="#000"/>
-      <path d="M150 358V412" stroke="#000" stroke-width="5"/>
+      <rect x="109" y="316" width="82" height="10" fill="#000"/>
+      <circle cx="150" cy="361" r="9.8" fill="#000"/>
+      <path d="M150 361V426" stroke="#000" stroke-width="6.4"/>
     </mask>
   </defs>
 
@@ -21,9 +21,9 @@
   <g fill="#FFFFFF" mask="url(#cut)">
     <!-- Wavy N: left stem, S-curve diagonal, right stem -->
     <path d="M150 322V150C246 146 266 366 362 362V112"
-          fill="none" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+          fill="none" stroke="#FFFFFF" stroke-width="62" stroke-linecap="round" stroke-linejoin="round"/>
     <!-- Pen nib at the bottom of the left stem, tip pointing down -->
-    <path d="M128 326h44v16c0 22-9 42-22 72c-13-30-22-50-22-72z"/>
+    <path d="M119 326h62v16c0 25-13 46-31 80c-18-34-31-55-31-80z"/>
   </g>
   </g>
 </svg>
