@@ -46,8 +46,13 @@ jobs:
           if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_B64" | base64 --decode > /tmp/noteflow-release.jks
             ./gradlew assembleRelease --no-daemon
-            cp app/build/outputs/apk/release/app-release.apk "../dist-android/NoteFlow-${APP_VER}-release.apk"
+            APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+            "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep -E "Signer #1 certificate (DN|SHA-256)"
+            cp app/build/outputs/apk/release/app-release.apk "../dist-android/NoteFlow-${APP_VER}.apk"
             rm -f /tmp/noteflow-release.jks
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "::error::Android release signing secrets (ANDROID_KEYSTORE_BASE64/PASSWORD, ANDROID_KEY_ALIAS/PASSWORD) are required for tagged releases."
+            exit 1
           else
             echo "No Android release signing secrets configured; building debug APK."
             ./gradlew assembleDebug --no-daemon
