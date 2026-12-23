@@ -34,19 +34,10 @@ import { useAuth } from '../context/AuthContext';
 import { useNotes } from '../context/NotesContext';
 import { useTheme } from '../context/ThemeContext';
 import { resolveFileUrl } from '../lib/pocketbase';
-import type {
-  Block,
-  BulletBlock,
-  ChecklistBlock,
-  CodeBlock,
-  FileBlock,
-  Note,
-  NoteColor,
-  PhotoBlock,
-  TextBlock,
-} from '../types';
+import type { Block, FileBlock, Note, NoteColor, PhotoBlock, TextBlock } from '../types';
 import { formatFileSize, formatRelativeTime, renderMarkdownHtml } from '../utils/markdown';
 import { NOTE_TINTS, getNoteTintStyle } from '../utils/theme';
+import { Checkbox, Select, Switch } from './Controls';
 
 interface NoteEditorProps {
   note: Note;
@@ -61,6 +52,34 @@ function makeId() {
   return crypto.randomUUID();
 }
 
+function ToolbarButton({
+  label,
+  onClick,
+  children,
+  disabled,
+  wide,
+}: {
+  label: string;
+  onClick: () => void;
+  children: React.ReactNode;
+  disabled?: boolean;
+  wide?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className={`nf-icon-btn shrink-0 text-ink disabled:opacity-50 ${wide ? 'w-auto gap-1.5 px-2.5 text-xs font-semibold' : ''}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Mounted per note (keyed by id), so local draft state never leaks between notes. */
 export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }: NoteEditorProps) {
   const { hasPinCode, pinUnlocked } = useAuth();
   const {
@@ -80,12 +99,13 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
   const { resolvedDark } = useTheme();
 
   const [title, setTitle] = useState(note.title);
-  const [blocks, setBlocks] = useState<Block[]>(note.blocks);
+  const [blocks, setBlocks] = useState<Block[]>(
+    note.blocks.length > 0 ? note.blocks : [{ id: makeId(), type: 'text', content: '' }]
+  );
   const [tags, setTags] = useState<string[]>(note.tags);
   const [tagInput, setTagInput] = useState('');
   const [previewMode, setPreviewMode] = useState(false);
-  const [showColors, setShowColors] = useState(false);
-  const [showShare, setShowShare] = useState(false);
+  const [panel, setPanel] = useState<'none' | 'color' | 'share'>('none');
   const [copiedShare, setCopiedShare] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
@@ -96,38 +116,31 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
   const titleInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const noteIdRef = useRef(note.id);
 
-  // Sync local state when switching to a different note
   useEffect(() => {
-    if (noteIdRef.current !== note.id) {
+    if (!note.title && note.blocks.every(b => b.type === 'text' && !b.content)) {
+      const t = window.setTimeout(() => titleInputRef.current?.focus(), 60);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
+    // Only on mount: a fresh note should be ready to type into immediately.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => setTags(note.tags), [note.tags]);
+
+  useEffect(
+    () => () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      noteIdRef.current = note.id;
-      setTitle(note.title);
-      setBlocks(note.blocks.length > 0 ? note.blocks : [{ id: makeId(), type: 'text', content: '' }]);
-      setTags(note.tags);
-      setShowColors(false);
-      setShowShare(false);
-      setUploadError('');
-      setPreviewMode(false);
-      if (!note.title && note.blocks.every(b => b.type === 'text' && !b.content)) {
-        setTimeout(() => titleInputRef.current?.focus(), 40);
-      }
-    }
-  }, [note]);
+    },
+    []
+  );
 
-  // Keep external updates (pin/lock/color/section/share) in sync cleanly
-  useEffect(() => {
-    if (note.id === noteIdRef.current) {
-      setTags(note.tags);
-    }
-  }, [note.id, note.tags]);
-
-  function scheduleSave(nextTitle: string, nextBlocks: Block[], nextTags: string[] = tags) {
+  function scheduleSave(nextTitle: string, nextBlocks: Block[]) {
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     const id = note.id;
     saveTimerRef.current = window.setTimeout(() => {
-      updateNote(id, { title: nextTitle, blocks: nextBlocks, tags: nextTags });
+      updateNote(id, { title: nextTitle, blocks: nextBlocks });
     }, 320);
   }
 
@@ -140,15 +153,17 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
     setBlocks(next);
     if (immediate) {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      updateNote(note.id, { title, blocks: next, tags });
+      updateNote(note.id, { title, blocks: next });
     } else {
       scheduleSave(title, next);
     }
   }
 
   function updateBlock(blockId: string, updater: (b: Block) => Block, immediate = false) {
-    const next = blocks.map(b => (b.id === blockId ? updater(b) : b));
-    commitBlocks(next, immediate);
+    commitBlocks(
+      blocks.map(b => (b.id === blockId ? updater(b) : b)),
+      immediate
+    );
   }
 
   function removeBlock(blockId: string) {
@@ -164,26 +179,22 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
     const target =
       blocks.find((b): b is TextBlock => b.type === 'text' && b.id === focusedTextBlockId) ??
       [...blocks].reverse().find((b): b is TextBlock => b.type === 'text');
-    if (target) {
-      const updatedContent = target.content
-        ? `${target.content}${target.content.endsWith('\n') || prefix.startsWith('*') ? '' : '\n'}${prefix}${suffix}`
-        : `${prefix}${suffix}`;
-      updateBlock(target.id, b => (b.type === 'text' ? { ...b, content: updatedContent } : b), true);
-      setPreviewMode(false);
-    } else {
+    if (!target) {
       addBlock({ id: makeId(), type: 'text', content: `${prefix}${suffix}` });
+      return;
     }
+    const inline = prefix.startsWith('*');
+    const joiner = target.content && !target.content.endsWith('\n') && !inline ? '\n' : '';
+    updateBlock(target.id, b => (b.type === 'text' ? { ...b, content: `${target.content}${joiner}${prefix}${suffix}` } : b), true);
+    setPreviewMode(false);
   }
 
   function handleAddTag() {
     const clean = tagInput.trim().replace(/^#/, '');
-    if (!clean || tags.includes(clean)) {
-      setTagInput('');
-      return;
-    }
+    setTagInput('');
+    if (!clean || tags.includes(clean)) return;
     const next = [...tags, clean];
     setTags(next);
-    setTagInput('');
     updateNote(note.id, { tags: next });
   }
 
@@ -248,38 +259,29 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
     toggleLock(note.id);
   }
 
-  async function handleEnableShare() {
+  async function handleCopyShare() {
     const token = note.shareToken ?? (await shareNote(note.id));
-    const url = `${window.location.origin}/share/${token}`;
-    await navigator.clipboard?.writeText(url).catch(() => {});
+    await navigator.clipboard?.writeText(`${window.location.origin}/share/${token}`).catch(() => {});
     setCopiedShare(true);
-    setTimeout(() => setCopiedShare(false), 2000);
+    window.setTimeout(() => setCopiedShare(false), 2000);
   }
 
   if (note.isLocked && !pinUnlocked) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
+      <div className="relative flex h-full flex-col items-center justify-center gap-4 p-8 text-center nf-view-in">
         {onBack && (
-          <button
-            type="button"
-            onClick={onBack}
-            className="nf-btn-secondary absolute left-4 top-4 flex h-10 w-10 items-center justify-center rounded-full"
-          >
+          <button type="button" onClick={onBack} aria-label="Back" className="nf-icon-btn absolute left-4 top-4 md:hidden">
             <ArrowLeft className="h-4 w-4" />
           </button>
         )}
-        <div className="flex h-16 w-16 items-center justify-center rounded-[20px] bg-[#7C3AED]/15 text-[#7C3AED]">
+        <div className="nf-tile h-16 w-16 rounded-xl" style={{ background: 'color-mix(in srgb, var(--vault) 15%, transparent)', color: 'var(--vault)' }}>
           <Lock className="h-8 w-8" />
         </div>
         <div>
           <h2 className="text-xl font-bold text-ink">{note.title || 'Locked Note'}</h2>
           <p className="mt-1 text-sm text-muted">This note is protected with your Vault PIN.</p>
         </div>
-        <button
-          type="button"
-          onClick={onRequestUnlock}
-          className="nf-btn-primary rounded-[12px] px-6 py-2.5 text-sm font-semibold"
-        >
+        <button type="button" onClick={onRequestUnlock} className="nf-btn nf-btn-primary h-10 px-6 text-sm">
           Unlock with PIN
         </button>
       </div>
@@ -288,257 +290,197 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
 
   const tint = getNoteTintStyle(note.color, resolvedDark);
   const shareUrl = note.shareToken ? `${window.location.origin}/share/${note.shareToken}` : '';
+  const folderOptions = [{ value: '', label: 'Unfiled' }, ...sections.map(s => ({ value: s.id, label: s.name }))];
+
+  const statusLabel =
+    syncStatus === 'syncing'
+      ? 'Saving…'
+      : syncStatus === 'offline'
+        ? `Offline${pendingOpsCount > 0 ? ` · ${pendingOpsCount} queued` : ''}`
+        : `Saved · ${formatRelativeTime(note.updatedAt)}`;
 
   return (
     <div
       className="relative flex h-full flex-col overflow-hidden"
       style={{ backgroundColor: note.color === 'default' ? 'var(--bg-canvas)' : tint.backgroundColor }}
     >
-      {/* Top Editor Header */}
+      {/* Editor header */}
       <header
-        className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2.5 md:px-5"
+        className="flex shrink-0 items-center justify-between gap-2 border-b px-3 pb-2 pt-[max(8px,env(safe-area-inset-top))] md:px-5 md:pt-2"
         style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-chrome)' }}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
           {onBack && (
-            <button
-              type="button"
-              onClick={onBack}
-              aria-label="Back to notes"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-elevated text-ink md:hidden"
-            >
-              <ArrowLeft className="h-4 w-4" />
+            <button type="button" onClick={onBack} aria-label="Back to notes" className="nf-icon-btn text-ink md:hidden">
+              <ArrowLeft className="h-[18px] w-[18px]" />
             </button>
           )}
           <span
-            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-semibold"
-            style={{
-              backgroundColor: syncStatus === 'offline' ? 'rgba(245, 158, 11, 0.14)' : 'var(--bg-elevated)',
-              color: syncStatus === 'offline' ? '#F59E0B' : 'var(--muted)',
-            }}
+            className="nf-chip h-7 px-2.5 transition-colors"
+            style={
+              syncStatus === 'offline'
+                ? { background: 'color-mix(in srgb, var(--warning) 14%, transparent)', color: 'var(--warning)' }
+                : undefined
+            }
           >
             {syncStatus === 'syncing' ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
             ) : syncStatus === 'offline' ? (
               <CloudOff className="h-3.5 w-3.5" />
             ) : (
-              <Cloud className="h-3.5 w-3.5 text-[#10B981]" />
+              <Cloud className="h-3.5 w-3.5" style={{ color: 'var(--success)' }} />
             )}
-            {syncStatus === 'syncing'
-              ? 'Saving…'
-              : syncStatus === 'offline'
-              ? `Offline${pendingOpsCount > 0 ? ` · ${pendingOpsCount} queued` : ''}`
-              : `Saved · ${formatRelativeTime(note.updatedAt)}`}
+            <span className="truncate">{statusLabel}</span>
           </span>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           <button
             type="button"
             onClick={() => setPreviewMode(p => !p)}
+            data-active={previewMode}
             title={previewMode ? 'Edit Markdown' : 'Preview Markdown'}
-            className="flex h-9 items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-semibold transition-colors"
-            style={{
-              backgroundColor: previewMode ? 'var(--accent-soft)' : 'var(--bg-elevated)',
-              color: previewMode ? 'var(--accent)' : 'var(--ink)',
-            }}
+            className="nf-icon-btn w-auto gap-1.5 px-2.5 text-xs font-semibold"
           >
             {previewMode ? <Pencil className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
             <span className="hidden sm:inline">{previewMode ? 'Edit' : 'Preview'}</span>
           </button>
-
           <button
             type="button"
             onClick={() => togglePin(note.id)}
+            data-active={note.isPinned}
             title={note.isPinned ? 'Unpin note' : 'Pin note'}
-            className="flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors"
-            style={{
-              backgroundColor: note.isPinned ? 'var(--accent-soft)' : 'transparent',
-              color: note.isPinned ? 'var(--accent)' : 'var(--muted)',
-            }}
+            className="nf-icon-btn"
           >
             <Pin className="h-4 w-4" />
           </button>
-
           <button
             type="button"
             onClick={handleLockAction}
             title={note.isLocked ? 'Unlock note' : 'Lock note'}
-            className="flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors"
-            style={{
-              backgroundColor: note.isLocked ? 'rgba(124, 58, 237, 0.16)' : 'transparent',
-              color: note.isLocked ? '#7C3AED' : 'var(--muted)',
-            }}
+            className="nf-icon-btn"
+            style={note.isLocked ? { background: 'color-mix(in srgb, var(--vault) 15%, transparent)', color: 'var(--vault)' } : undefined}
           >
             {note.isLocked ? <Lock className="h-4 w-4" /> : <LockOpen className="h-4 w-4" />}
           </button>
-
           <button
             type="button"
-            onClick={() => {
-              setShowColors(s => !s);
-              setShowShare(false);
-            }}
+            onClick={() => setPanel(p => (p === 'color' ? 'none' : 'color'))}
+            data-active={panel === 'color'}
             title="Note color"
-            className="flex h-9 w-9 items-center justify-center rounded-[10px] text-muted hover:bg-elevated hover:text-ink"
+            className="nf-icon-btn"
           >
             <Palette className="h-4 w-4" />
           </button>
-
           <button
             type="button"
-            onClick={() => {
-              setShowShare(s => !s);
-              setShowColors(false);
-            }}
+            onClick={() => setPanel(p => (p === 'share' ? 'none' : 'share'))}
+            data-active={panel === 'share' || !!note.shareToken}
             title="Share note"
-            className="flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors"
-            style={{
-              backgroundColor: note.shareToken ? 'var(--accent-soft)' : 'transparent',
-              color: note.shareToken ? 'var(--accent)' : 'var(--muted)',
-            }}
+            className="nf-icon-btn"
           >
             <Share2 className="h-4 w-4" />
           </button>
-
           <button
             type="button"
             onClick={() => void deleteNote(note.id)}
             title="Move to trash"
-            className="flex h-9 w-9 items-center justify-center rounded-[10px] text-muted hover:bg-[#EA4335]/10 hover:text-[#EA4335]"
+            className="nf-icon-btn hover:!text-[color:var(--danger)]"
           >
             <Trash2 className="h-4 w-4" />
           </button>
         </div>
       </header>
 
-      {/* Color picker popover */}
-      {showColors && (
+      {panel === 'color' && (
         <div
-          className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5"
+          className="nf-view-in flex flex-wrap items-center gap-2 border-b px-4 py-2.5"
           style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
         >
-          <span className="text-xs font-semibold text-muted mr-1">Tint:</span>
-          {NOTE_TINTS.map(t => (
-            <button
-              key={t.value}
-              type="button"
-              onClick={() => {
-                updateNote(note.id, { color: t.value as NoteColor });
-                setShowColors(false);
-              }}
-              title={t.label}
-              className="flex h-7 w-7 items-center justify-center rounded-full border-2 transition-transform hover:scale-110"
-              style={{
-                backgroundColor: t.swatch,
-                borderColor: note.color === t.value ? 'var(--ink)' : 'transparent',
-              }}
-            >
-              {note.color === t.value && <Check className="h-3.5 w-3.5 text-white" />}
-            </button>
-          ))}
+          <span className="mr-1 text-xs font-semibold text-muted">Tint</span>
+          {NOTE_TINTS.map(t => {
+            const active = note.color === t.value;
+            return (
+              <button
+                key={t.value}
+                type="button"
+                title={t.label}
+                aria-label={t.label}
+                onClick={() => updateNote(note.id, { color: t.value as NoteColor })}
+                className="flex h-7 w-7 items-center justify-center rounded-sm transition-transform hover:scale-110 active:scale-95"
+                style={{
+                  backgroundColor: t.swatch,
+                  boxShadow: active ? '0 0 0 2px var(--bg-surface), 0 0 0 4px var(--ink)' : 'inset 0 0 0 1px rgba(0,0,0,0.08)',
+                }}
+              >
+                {active && <Check className="h-3.5 w-3.5 text-white" strokeWidth={3} />}
+              </button>
+            );
+          })}
         </div>
       )}
 
-      {/* Share popover */}
-      {showShare && (
+      {panel === 'share' && (
         <div
-          className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 text-sm"
+          className="nf-view-in flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 text-sm"
           style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
         >
           {note.shareToken ? (
             <>
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-muted">Public Share Link</p>
-                <p className="truncate text-xs font-mono text-ink">{shareUrl}</p>
+                <p className="text-xs font-semibold text-muted">Public share link</p>
+                <p className="truncate font-mono text-xs text-ink">{shareUrl}</p>
               </div>
-              <div className="flex items-center gap-2">
-                <label className="flex items-center gap-1.5 text-xs font-medium text-ink">
-                  <input
-                    type="checkbox"
-                    checked={note.shareCanEdit}
-                    onChange={e => setShareCanEdit(note.id, e.target.checked)}
-                    className="accent-[var(--accent)]"
-                  />
-                  Allow edits
-                </label>
-                <button
-                  type="button"
-                  onClick={() => void handleEnableShare()}
-                  className="nf-btn-secondary inline-flex items-center gap-1 rounded-[10px] px-2.5 py-1.5 text-xs font-semibold"
-                >
-                  {copiedShare ? <Check className="h-3.5 w-3.5 text-[#10B981]" /> : <Copy className="h-3.5 w-3.5" />}
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 text-xs font-medium text-ink">
+                  <span>Allow edits</span>
+                  <Switch checked={note.shareCanEdit} onChange={v => setShareCanEdit(note.id, v)} />
+                </div>
+                <button type="button" onClick={() => void handleCopyShare()} className="nf-btn nf-btn-secondary h-8 px-3 text-xs">
+                  {copiedShare ? <Check className="h-3.5 w-3.5" style={{ color: 'var(--success)' }} /> : <Copy className="h-3.5 w-3.5" />}
                   {copiedShare ? 'Copied' : 'Copy'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => unshareNote(note.id)}
-                  className="rounded-[10px] bg-[#EA4335]/12 px-2.5 py-1.5 text-xs font-semibold text-[#EA4335]"
-                >
+                <button type="button" onClick={() => unshareNote(note.id)} className="nf-btn nf-btn-danger h-8 px-3 text-xs">
                   Stop sharing
                 </button>
               </div>
             </>
           ) : (
             <div className="flex w-full items-center justify-between gap-3">
-              <span className="text-xs text-muted">Create a public link anyone can view (and optionally edit).</span>
-              <button
-                type="button"
-                onClick={() => void handleEnableShare()}
-                className="nf-btn-primary rounded-[10px] px-3.5 py-1.5 text-xs font-semibold"
-              >
-                Create Share Link
+              <span className="text-xs text-muted">Create a public link anyone can view, and optionally edit.</span>
+              <button type="button" onClick={() => void handleCopyShare()} className="nf-btn nf-btn-primary h-8 px-3.5 text-xs">
+                Create share link
               </button>
             </div>
           )}
         </div>
       )}
 
-      {/* Scrollable Editor Surface */}
-      <div className="flex-1 overflow-y-auto px-4 pb-28 pt-5 md:px-10 md:pb-24">
+      {/* Editor surface */}
+      <div className="flex-1 overflow-y-auto px-4 pb-32 pt-5 md:px-10 md:pb-28">
         <div className="mx-auto max-w-[780px] space-y-4">
-          {/* Title */}
           <input
             ref={titleInputRef}
             type="text"
             value={title}
             onChange={e => handleTitleChange(e.target.value)}
             placeholder="Note title…"
-            className="w-full bg-transparent text-[24px] font-bold tracking-[-0.025em] text-ink placeholder:text-muted/60 focus:outline-none"
+            className="w-full bg-transparent text-[25px] font-bold tracking-[-0.025em] text-ink placeholder:text-muted/60 focus:outline-none"
           />
 
-          {/* Metadata row: Folder selector + inline tag chips */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-elevated px-2.5 py-1 text-xs font-medium text-ink">
-              <Folder className="h-3.5 w-3.5 text-accent" />
-              <select
-                aria-label="Folder"
-                value={note.sectionId ?? ''}
-                onChange={e => updateNote(note.id, { sectionId: e.target.value || null })}
-                className="bg-transparent pr-1 text-xs font-semibold text-ink focus:outline-none"
-              >
-                <option value="">Unfiled</option>
-                {sections.map(s => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <Select
+              ariaLabel="Folder"
+              value={note.sectionId ?? ''}
+              options={folderOptions}
+              onChange={v => updateNote(note.id, { sectionId: v || null })}
+              icon={<Folder className="h-3.5 w-3.5 text-accent" />}
+            />
 
             {tags.map(t => (
-              <span
-                key={t}
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold"
-                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-              >
+              <span key={t} className="nf-chip nf-chip-accent h-8 px-2.5 text-xs">
                 #{t}
-                <button
-                  type="button"
-                  onClick={() => handleRemoveTag(t)}
-                  aria-label={`Remove tag ${t}`}
-                  className="hover:opacity-75"
-                >
+                <button type="button" onClick={() => handleRemoveTag(t)} aria-label={`Remove tag ${t}`} className="opacity-70 hover:opacity-100">
                   <X className="h-3 w-3" />
                 </button>
               </span>
@@ -549,26 +491,29 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                 e.preventDefault();
                 handleAddTag();
               }}
-              className="inline-flex items-center gap-1 rounded-full bg-elevated px-2.5 py-1"
+              className="nf-chip h-8 px-2.5"
+              style={{ border: '1px dashed var(--border-strong)', background: 'transparent' }}
             >
-              <Tag className="h-3 w-3 text-muted" />
+              <Tag className="h-3 w-3" />
               <input
                 type="text"
                 value={tagInput}
                 onChange={e => setTagInput(e.target.value)}
-                placeholder="Add tag…"
-                className="w-20 bg-transparent text-xs text-ink placeholder:text-muted focus:w-28 focus:outline-none transition-all"
+                placeholder="Add tag"
+                className="w-[70px] bg-transparent text-xs text-ink transition-all placeholder:text-muted focus:w-[120px] focus:outline-none"
               />
             </form>
           </div>
 
           {uploadError && (
-            <div className="rounded-[12px] bg-[#EA4335]/12 px-3 py-2 text-xs font-semibold text-[#EA4335]">
+            <div
+              className="nf-view-in rounded-md px-3 py-2 text-xs font-semibold"
+              style={{ background: 'color-mix(in srgb, var(--danger) 12%, transparent)', color: 'var(--danger)' }}
+            >
               {uploadError}
             </div>
           )}
 
-          {/* Ordered Blocks */}
           <div className="space-y-3 pt-1">
             {blocks.map(block => {
               if (block.type === 'text') {
@@ -576,11 +521,11 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                   <div key={block.id} className="group relative">
                     {previewMode ? (
                       <div
-                        className="min-h-[40px] rounded-[12px] p-1 text-[15px] text-ink"
+                        className="min-h-[40px] p-1 text-[15px] text-ink"
                         dangerouslySetInnerHTML={{
                           __html: block.content.trim()
                             ? renderMarkdownHtml(block.content)
-                            : '<p class="text-sm text-muted">Empty note block</p>',
+                            : '<p class="text-sm text-muted">Empty block</p>',
                         }}
                       />
                     ) : (
@@ -589,13 +534,11 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                         onFocus={() => setFocusedTextBlockId(block.id)}
                         onChange={e => {
                           const val = e.target.value;
-                          e.target.style.height = 'auto';
-                          e.target.style.height = `${e.target.scrollHeight}px`;
                           updateBlock(block.id, b => (b.type === 'text' ? { ...b, content: val } : b));
                         }}
                         rows={Math.max(3, block.content.split('\n').length + 1)}
                         placeholder="Start typing Markdown, ideas, or meeting notes…"
-                        className="w-full resize-none rounded-[12px] bg-transparent py-1 text-[15.5px] leading-[1.65] text-ink placeholder:text-muted/60 focus:outline-none"
+                        className="w-full resize-none bg-transparent py-1 text-[15.5px] leading-[1.65] text-ink placeholder:text-muted/60 focus:outline-none"
                       />
                     )}
                     {blocks.length > 1 && (
@@ -603,7 +546,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                         type="button"
                         onClick={() => removeBlock(block.id)}
                         title="Remove block"
-                        className="absolute -right-1 top-1 hidden h-7 w-7 items-center justify-center rounded-full bg-elevated text-muted hover:text-[#EA4335] group-hover:flex"
+                        className="nf-icon-btn absolute -right-1 top-1 hidden h-7 w-7 group-hover:inline-flex"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -614,11 +557,9 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
 
               if (block.type === 'checklist') {
                 const doneCount = block.items.filter(i => i.checked).length;
+                const pct = block.items.length ? (doneCount / block.items.length) * 100 : 0;
                 return (
-                  <div
-                    key={block.id}
-                    className="nf-card p-3.5 space-y-2"
-                  >
+                  <div key={block.id} className="nf-card nf-view-in space-y-2 p-3.5">
                     <div className="flex items-center justify-between text-xs font-semibold text-muted">
                       <span className="inline-flex items-center gap-1.5">
                         <CheckSquare className="h-3.5 w-3.5 text-accent" />
@@ -629,68 +570,45 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                           <button
                             type="button"
                             onClick={() =>
-                              updateBlock(
-                                block.id,
-                                b =>
-                                  b.type === 'checklist'
-                                    ? { ...b, items: b.items.filter(i => !i.checked) }
-                                    : b,
-                                true
-                              )
+                              updateBlock(block.id, b => (b.type === 'checklist' ? { ...b, items: b.items.filter(i => !i.checked) } : b), true)
                             }
                             className="text-[11px] text-accent hover:underline"
                           >
                             Clear done
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => removeBlock(block.id)}
-                          className="text-muted hover:text-[#EA4335]"
-                          aria-label="Remove checklist"
-                        >
+                        <button type="button" onClick={() => removeBlock(block.id)} className="nf-icon-btn h-6 w-6" aria-label="Remove checklist">
                           <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     </div>
+                    <div className="h-1 overflow-hidden rounded-xs bg-elevated">
+                      <div className="h-full rounded-xs bg-accent transition-[width] duration-500" style={{ width: `${pct}%` }} />
+                    </div>
 
                     {block.items.map((item, idx) => (
                       <div key={item.id} className="flex items-center gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() =>
+                        <Checkbox
+                          checked={item.checked}
+                          ariaLabel={item.checked ? 'Mark incomplete' : 'Mark complete'}
+                          onToggle={() =>
                             updateBlock(
                               block.id,
                               b =>
                                 b.type === 'checklist'
-                                  ? {
-                                      ...b,
-                                      items: b.items.map(it =>
-                                        it.id === item.id ? { ...it, checked: !it.checked } : it
-                                      ),
-                                    }
+                                  ? { ...b, items: b.items.map(it => (it.id === item.id ? { ...it, checked: !it.checked } : it)) }
                                   : b,
                               true
                             )
                           }
-                          aria-label={item.checked ? 'Mark incomplete' : 'Mark complete'}
-                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] border transition-colors"
-                          style={{
-                            backgroundColor: item.checked ? 'var(--accent)' : 'transparent',
-                            borderColor: item.checked ? 'var(--accent)' : 'var(--border-strong)',
-                          }}
-                        >
-                          {item.checked && <Check className="h-3.5 w-3.5 text-white" strokeWidth={3} />}
-                        </button>
+                        />
                         <input
                           type="text"
                           value={item.text}
                           onChange={e => {
                             const val = e.target.value;
                             updateBlock(block.id, b =>
-                              b.type === 'checklist'
-                                ? { ...b, items: b.items.map(it => (it.id === item.id ? { ...it, text: val } : it)) }
-                                : b
+                              b.type === 'checklist' ? { ...b, items: b.items.map(it => (it.id === item.id ? { ...it, text: val } : it)) } : b
                             );
                           }}
                           onKeyDown={e => {
@@ -708,19 +626,12 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                               );
                             } else if (e.key === 'Backspace' && !item.text && block.items.length > 1) {
                               e.preventDefault();
-                              updateBlock(
-                                block.id,
-                                b =>
-                                  b.type === 'checklist'
-                                    ? { ...b, items: b.items.filter(it => it.id !== item.id) }
-                                    : b,
-                                true
-                              );
+                              updateBlock(block.id, b => (b.type === 'checklist' ? { ...b, items: b.items.filter(it => it.id !== item.id) } : b), true);
                             }
                           }}
                           placeholder="To-do item…"
-                          className={`flex-1 bg-transparent text-[15px] focus:outline-none ${
-                            item.checked ? 'line-through text-muted' : 'text-ink'
+                          className={`flex-1 bg-transparent text-[15px] transition-colors focus:outline-none ${
+                            item.checked ? 'text-muted line-through' : 'text-ink'
                           }`}
                         />
                       </div>
@@ -731,10 +642,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                       onClick={() =>
                         updateBlock(
                           block.id,
-                          b =>
-                            b.type === 'checklist'
-                              ? { ...b, items: [...b.items, { id: makeId(), text: '', checked: false }] }
-                              : b,
+                          b => (b.type === 'checklist' ? { ...b, items: [...b.items, { id: makeId(), text: '', checked: false }] } : b),
                           true
                         )
                       }
@@ -748,32 +656,25 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
 
               if (block.type === 'bullet') {
                 return (
-                  <div key={block.id} className="nf-card p-3.5 space-y-2">
+                  <div key={block.id} className="nf-card nf-view-in space-y-2 p-3.5">
                     <div className="flex items-center justify-between text-xs font-semibold text-muted">
                       <span className="inline-flex items-center gap-1.5">
-                        <List className="h-3.5 w-3.5 text-accent" /> Bullet List
+                        <List className="h-3.5 w-3.5 text-accent" /> Bullet list
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => removeBlock(block.id)}
-                        className="text-muted hover:text-[#EA4335]"
-                        aria-label="Remove bullet list"
-                      >
+                      <button type="button" onClick={() => removeBlock(block.id)} className="nf-icon-btn h-6 w-6" aria-label="Remove bullet list">
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
                     {block.items.map((item, idx) => (
                       <div key={item.id} className="flex items-center gap-2.5">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-[2px] bg-accent" />
                         <input
                           type="text"
                           value={item.text}
                           onChange={e => {
                             const val = e.target.value;
                             updateBlock(block.id, b =>
-                              b.type === 'bullet'
-                                ? { ...b, items: b.items.map(it => (it.id === item.id ? { ...it, text: val } : it)) }
-                                : b
+                              b.type === 'bullet' ? { ...b, items: b.items.map(it => (it.id === item.id ? { ...it, text: val } : it)) } : b
                             );
                           }}
                           onKeyDown={e => {
@@ -791,14 +692,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                               );
                             } else if (e.key === 'Backspace' && !item.text && block.items.length > 1) {
                               e.preventDefault();
-                              updateBlock(
-                                block.id,
-                                b =>
-                                  b.type === 'bullet'
-                                    ? { ...b, items: b.items.filter(it => it.id !== item.id) }
-                                    : b,
-                                true
-                              );
+                              updateBlock(block.id, b => (b.type === 'bullet' ? { ...b, items: b.items.filter(it => it.id !== item.id) } : b), true);
                             }
                           }}
                           placeholder="List item…"
@@ -809,11 +703,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                     <button
                       type="button"
                       onClick={() =>
-                        updateBlock(
-                          block.id,
-                          b => (b.type === 'bullet' ? { ...b, items: [...b.items, { id: makeId(), text: '' }] } : b),
-                          true
-                        )
+                        updateBlock(block.id, b => (b.type === 'bullet' ? { ...b, items: [...b.items, { id: makeId(), text: '' }] } : b), true)
                       }
                       className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-accent hover:underline"
                     >
@@ -825,31 +715,20 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
 
               if (block.type === 'code') {
                 return (
-                  <div key={block.id} className="nf-card overflow-hidden">
+                  <div key={block.id} className="nf-card nf-view-in">
                     <div
-                      className="flex items-center justify-between border-b px-3 py-2 text-xs"
+                      className="flex items-center justify-between rounded-t-lg border-b px-2.5 py-1.5 text-xs"
                       style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
                     >
-                      <select
+                      <Select
+                        ariaLabel="Code language"
+                        size="sm"
                         value={block.language || 'plaintext'}
-                        onChange={e => {
-                          const lang = e.target.value;
-                          updateBlock(block.id, b => (b.type === 'code' ? { ...b, language: lang } : b), true);
-                        }}
-                        className="bg-transparent font-semibold text-ink focus:outline-none"
-                      >
-                        {CODE_LANGUAGES.map(l => (
-                          <option key={l} value={l}>
-                            {l}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => removeBlock(block.id)}
-                        className="text-muted hover:text-[#EA4335]"
-                        aria-label="Remove code block"
-                      >
+                        options={CODE_LANGUAGES.map(l => ({ value: l, label: l }))}
+                        onChange={lang => updateBlock(block.id, b => (b.type === 'code' ? { ...b, language: lang } : b), true)}
+                        icon={<Code2 className="h-3.5 w-3.5 text-accent" />}
+                      />
+                      <button type="button" onClick={() => removeBlock(block.id)} className="nf-icon-btn h-6 w-6" aria-label="Remove code block">
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
@@ -871,8 +750,8 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
               if (block.type === 'photo') {
                 const resolved = resolveFileUrl(block.url);
                 return (
-                  <div key={block.id} className="nf-card overflow-hidden">
-                    {resolved ? (
+                  <div key={block.id} className="nf-card nf-view-in overflow-hidden">
+                    {resolved && (
                       <div className="relative">
                         <img
                           src={resolved}
@@ -884,12 +763,12 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                           type="button"
                           onClick={() => removeBlock(block.id)}
                           aria-label="Remove photo"
-                          className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm hover:bg-black/75"
+                          className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-md bg-black/55 text-white backdrop-blur-sm transition-colors hover:bg-black/75"
                         >
                           <X className="h-4 w-4" />
                         </button>
                       </div>
-                    ) : null}
+                    )}
                     <input
                       type="text"
                       value={block.caption}
@@ -907,12 +786,9 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
               if (block.type === 'file') {
                 const resolved = resolveFileUrl(block.url);
                 return (
-                  <div key={block.id} className="nf-card flex items-center justify-between gap-3 p-3">
+                  <div key={block.id} className="nf-card nf-view-in flex items-center justify-between gap-3 p-3">
                     <div className="flex min-w-0 items-center gap-3">
-                      <div
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px]"
-                        style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                      >
+                      <div className="nf-tile h-10 w-10">
                         <FileText className="h-5 w-5" />
                       </div>
                       <div className="min-w-0">
@@ -920,23 +796,11 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                         <p className="text-xs text-muted">{formatFileSize(block.size)}</p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <a
-                        href={resolved}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        download={block.filename}
-                        className="nf-btn-secondary flex h-9 w-9 items-center justify-center rounded-[10px]"
-                        title="Download file"
-                      >
+                    <div className="flex items-center gap-1">
+                      <a href={resolved} target="_blank" rel="noopener noreferrer" download={block.filename} className="nf-icon-btn" title="Download file">
                         <Download className="h-4 w-4" />
                       </a>
-                      <button
-                        type="button"
-                        onClick={() => removeBlock(block.id)}
-                        className="flex h-9 w-9 items-center justify-center rounded-[10px] text-muted hover:bg-[#EA4335]/10 hover:text-[#EA4335]"
-                        aria-label="Remove attachment"
-                      >
+                      <button type="button" onClick={() => removeBlock(block.id)} className="nf-icon-btn" aria-label="Remove attachment">
                         <X className="h-4 w-4" />
                       </button>
                     </div>
@@ -950,138 +814,64 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
         </div>
       </div>
 
-      {/* Floating Glass Quick-Format & Block Insertion Bar */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3 md:bottom-4">
-        <div className="nf-glass pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full px-2.5 py-1.5">
-          <button
-            type="button"
-            onClick={() => applyMarkdownSnippet('## ')}
-            title="Heading"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink hover:bg-elevated"
-          >
+      {/* Floating glass format & block bar */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3 pb-[env(safe-area-inset-bottom)] md:bottom-4">
+        <div className="nf-glass nf-sheen nf-rise-in nf-no-scrollbar pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl px-1.5 py-1.5">
+          <ToolbarButton label="Heading" onClick={() => applyMarkdownSnippet('## ')}>
             <Heading2 className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => applyMarkdownSnippet('**', '**')}
-            title="Bold"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink hover:bg-elevated"
-          >
+          </ToolbarButton>
+          <ToolbarButton label="Bold" onClick={() => applyMarkdownSnippet('**', '**')}>
             <Bold className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => applyMarkdownSnippet('*', '*')}
-            title="Italic"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink hover:bg-elevated"
-          >
+          </ToolbarButton>
+          <ToolbarButton label="Italic" onClick={() => applyMarkdownSnippet('*', '*')}>
             <Italic className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => applyMarkdownSnippet('> ')}
-            title="Quote"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink hover:bg-elevated"
-          >
+          </ToolbarButton>
+          <ToolbarButton label="Quote" onClick={() => applyMarkdownSnippet('> ')}>
             <Quote className="h-4 w-4" />
-          </button>
+          </ToolbarButton>
 
           <span className="mx-1 h-5 w-px shrink-0" style={{ backgroundColor: 'var(--border-strong)' }} />
 
-          <button
-            type="button"
-            onClick={() =>
-              addBlock({
-                id: makeId(),
-                type: 'checklist',
-                items: [{ id: makeId(), text: '', checked: false }],
-              } as ChecklistBlock)
-            }
-            className="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-ink hover:bg-elevated"
+          <ToolbarButton
+            wide
+            label="Checklist"
+            onClick={() => addBlock({ id: makeId(), type: 'checklist', items: [{ id: makeId(), text: '', checked: false }] })}
           >
             <CheckSquare className="h-4 w-4 text-accent" />
             <span>Checklist</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              addBlock({
-                id: makeId(),
-                type: 'bullet',
-                items: [{ id: makeId(), text: '' }],
-              } as BulletBlock)
-            }
-            className="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-ink hover:bg-elevated"
-          >
+          </ToolbarButton>
+          <ToolbarButton wide label="Bullets" onClick={() => addBlock({ id: makeId(), type: 'bullet', items: [{ id: makeId(), text: '' }] })}>
             <List className="h-4 w-4 text-accent" />
             <span className="hidden sm:inline">Bullets</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              addBlock({
-                id: makeId(),
-                type: 'code',
-                code: '',
-                language: 'typescript',
-              } as CodeBlock)
-            }
-            className="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-ink hover:bg-elevated"
-          >
+          </ToolbarButton>
+          <ToolbarButton wide label="Code" onClick={() => addBlock({ id: makeId(), type: 'code', code: '', language: 'typescript' })}>
             <Code2 className="h-4 w-4 text-accent" />
             <span className="hidden sm:inline">Code</span>
-          </button>
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => photoInputRef.current?.click()}
-            className="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-ink hover:bg-elevated disabled:opacity-50"
-          >
+          </ToolbarButton>
+          <ToolbarButton wide label="Photo" disabled={uploading} onClick={() => photoInputRef.current?.click()}>
             {uploading ? <Loader2 className="h-4 w-4 animate-spin text-accent" /> : <ImageIcon className="h-4 w-4 text-accent" />}
             <span className="hidden sm:inline">Photo</span>
-          </button>
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => fileInputRef.current?.click()}
-            className="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-ink hover:bg-elevated disabled:opacity-50"
-          >
+          </ToolbarButton>
+          <ToolbarButton wide label="File" disabled={uploading} onClick={() => fileInputRef.current?.click()}>
             <Paperclip className="h-4 w-4 text-accent" />
             <span className="hidden sm:inline">File</span>
-          </button>
+          </ToolbarButton>
         </div>
       </div>
 
-      <input
-        ref={photoInputRef}
-        type="file"
-        accept="image/*"
-        multiple
-        className="hidden"
-        onChange={e => void handlePhotoUpload(e.target.files)}
-      />
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        className="hidden"
-        onChange={e => void handleFileUpload(e.target.files)}
-      />
+      <input ref={photoInputRef} type="file" accept="image/*" multiple className="hidden" onChange={e => void handlePhotoUpload(e.target.files)} />
+      <input ref={fileInputRef} type="file" multiple className="hidden" onChange={e => void handleFileUpload(e.target.files)} />
 
-      {/* Fullscreen Photo Lightbox */}
       {lightboxUrl && (
         <div
           onClick={() => setLightboxUrl(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+          style={{ animation: 'nf-view-in 200ms ease both' }}
         >
-          <button
-            type="button"
-            onClick={() => setLightboxUrl(null)}
-            className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white"
-          >
+          <button type="button" onClick={() => setLightboxUrl(null)} className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-md bg-white/15 text-white">
             <X className="h-5 w-5" />
           </button>
-          <img src={lightboxUrl} alt="Attachment preview" className="max-h-[90vh] max-w-[92vw] rounded-[16px] object-contain" />
+          <img src={lightboxUrl} alt="Attachment preview" className="nf-rise-in max-h-[90vh] max-w-[92vw] rounded-lg object-contain" />
         </div>
       )}
     </div>

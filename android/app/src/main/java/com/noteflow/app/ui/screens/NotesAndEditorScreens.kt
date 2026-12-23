@@ -1,31 +1,44 @@
 package com.noteflow.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,11 +47,35 @@ import coil.compose.AsyncImage
 import com.noteflow.app.data.*
 import com.noteflow.app.ui.NoteFlowUiState
 import com.noteflow.app.ui.NoteFlowViewModel
-import com.noteflow.app.ui.components.LocalShellHaze
-import com.noteflow.app.ui.components.noteflowGlass
+import com.noteflow.app.ui.components.*
 import com.noteflow.app.ui.navigation.LocalBottomBarClearance
 import com.noteflow.app.ui.theme.NoteFlowColors
 import java.util.UUID
+
+private val CODE_LANGUAGES = listOf("plaintext", "typescript", "javascript", "python", "swift", "kotlin", "go", "sql", "bash", "json", "html", "css")
+
+private fun sortLabel(order: SortOrder) = when (order) {
+    SortOrder.UPDATED_AT -> "Updated"
+    SortOrder.CREATED_AT -> "Created"
+    SortOrder.TITLE -> "Title"
+}
+
+@Composable
+internal fun ScreenHeader(title: String, subtitle: String?, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, content = trailing)
+    }
+}
 
 @Composable
 fun NotesListScreen(
@@ -50,127 +87,99 @@ fun NotesListScreen(
     val bottomClearance = LocalBottomBarClearance.current
     val activeSection = state.sections.firstOrNull { it.id == state.activeSectionId }
     val heading = activeSection?.name ?: state.activeTag?.let { "#$it" } ?: "Notes"
+    val total = if (state.quickFilter == QuickFilter.TRASH) state.trashedNotes.size else state.activeNotes.size
+    val items = state.filteredNotes
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .padding(horizontal = 16.dp)
     ) {
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(heading, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                if (activeSection != null || state.activeTag != null) {
-                    Text(
-                        "Clear filter",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { vm.clearFilter() }
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(12.dp))
+            ScreenHeader(
+                title = heading,
+                subtitle = if (activeSection != null || state.activeTag != null) null else "${items.size} of $total notes"
+            ) {
+                if (state.isOffline || state.pendingOpsCount > 0) {
+                    NfChip(
+                        text = if (state.pendingOpsCount > 0) "${state.pendingOpsCount}" else "Offline",
+                        icon = Icons.Rounded.CloudOff,
+                        tint = Color(0xFFF59E0B)
                     )
                 }
+                NfChip(text = sortLabel(state.sortOrder), icon = Icons.Rounded.SwapVert, onClick = { vm.cycleSortOrder() })
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (state.isOffline || state.pendingOpsCount > 0) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xFFF59E0B).copy(alpha = 0.16f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(14.dp))
-                            Text(
-                                if (state.pendingOpsCount > 0) "${state.pendingOpsCount}" else "Offline",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFF59E0B)
-                            )
-                        }
-                    }
-                }
-                IconButton(onClick = { vm.cycleSortOrder() }) {
-                    Icon(Icons.Rounded.SwapVert, contentDescription = "Sort notes")
+            if (activeSection != null || state.activeTag != null) {
+                Row(
+                    modifier = Modifier.padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    NfChip(text = "Clear filter", icon = Icons.Rounded.Close, tint = MaterialTheme.colorScheme.primary, onClick = { vm.clearFilter() })
                 }
             }
+
+            Spacer(Modifier.height(12.dp))
+            NfTextField(
+                value = state.searchQuery,
+                onValueChange = { vm.setSearchQuery(it) },
+                placeholder = "Search notes, checklists, tags…",
+                leadingIcon = Icons.Rounded.Search,
+                height = 42.dp,
+                modifier = Modifier.fillMaxWidth(),
+                trailing = if (state.searchQuery.isNotEmpty()) {
+                    { NfIconButton(icon = Icons.Rounded.Close, contentDescription = "Clear search", onClick = { vm.setSearchQuery("") }, size = 34.dp) }
+                } else {
+                    null
+                }
+            )
         }
 
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = state.searchQuery,
-            onValueChange = { vm.setSearchQuery(it) },
-            singleLine = true,
-            placeholder = { Text("Search notes, checklists, tags…") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = {
-                if (state.searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { vm.setSearchQuery("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                    }
-                }
-            },
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(Modifier.height(10.dp))
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             QuickFilter.entries.forEach { filter ->
-                val active = state.quickFilter == filter
-                Surface(
-                    onClick = { vm.setQuickFilter(filter) },
-                    shape = CircleShape,
-                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Text(
-                        text = if (filter == QuickFilter.TRASH && state.trashedNotes.isNotEmpty()) "Trash (${state.trashedNotes.size})" else filter.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                    )
+                val icon = when (filter) {
+                    QuickFilter.PINNED -> Icons.Rounded.PushPin
+                    QuickFilter.CHECKLISTS -> Icons.Rounded.CheckBox
+                    QuickFilter.ATTACHMENTS -> Icons.Rounded.AttachFile
+                    QuickFilter.TRASH -> Icons.Rounded.DeleteOutline
+                    QuickFilter.ALL -> null
                 }
+                NfChip(
+                    text = if (filter == QuickFilter.TRASH && state.trashedNotes.isNotEmpty()) "Trash ${state.trashedNotes.size}" else filter.label,
+                    icon = icon,
+                    selected = state.quickFilter == filter,
+                    onClick = { vm.setQuickFilter(filter) }
+                )
             }
         }
 
         Spacer(Modifier.height(12.dp))
-        val items = state.filteredNotes
         if (items.isEmpty()) {
             Box(
-                modifier = Modifier.fillMaxSize().padding(bottom = bottomClearance),
-                contentAlignment = Alignment.Center
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = bottomClearance)
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(
-                        Icons.Rounded.StickyNote2,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(44.dp)
-                    )
-                    Text(
-                        if (state.quickFilter == QuickFilter.TRASH) "Trash is empty" else "No notes yet",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    if (state.quickFilter != QuickFilter.TRASH) {
-                        Button(onClick = { vm.createNote() }, shape = RoundedCornerShape(12.dp)) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("New Note")
-                        }
-                    }
-                }
+                NfEmptyState(
+                    icon = if (state.quickFilter == QuickFilter.TRASH) Icons.Rounded.DeleteOutline else Icons.AutoMirrored.Rounded.StickyNote2,
+                    title = if (state.quickFilter == QuickFilter.TRASH) "Trash is empty" else "No notes here yet",
+                    body = if (state.quickFilter == QuickFilter.TRASH) "Deleted notes stay here for 30 days." else "Tap + to capture a quick thought, checklist, or markdown note.",
+                    actionLabel = if (state.quickFilter == QuickFilter.TRASH) null else "New note",
+                    onAction = { vm.createNote() }
+                )
             }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = bottomClearance + 76.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomClearance + 76.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(items, key = { it.id }) { note ->
@@ -184,7 +193,8 @@ fun NotesListScreen(
                         resolveUrl = vm.api::resolveFileUrl,
                         onSelect = { if (state.quickFilter != QuickFilter.TRASH) onSelectNote(note.id) },
                         onRestore = { vm.restoreNote(note.id) },
-                        onPermanentDelete = { vm.permanentlyDeleteNote(note.id) }
+                        onPermanentDelete = { vm.permanentlyDeleteNote(note.id) },
+                        modifier = Modifier.animateItem()
                     )
                 }
             }
@@ -203,36 +213,30 @@ fun NoteCardItem(
     resolveUrl: (String?) -> String,
     onSelect: () -> Unit,
     onRestore: () -> Unit = {},
-    onPermanentDelete: () -> Unit = {}
+    onPermanentDelete: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
+    val scheme = MaterialTheme.colorScheme
     val lockedHidden = note.isLocked && !vaultUnlocked
     val (bg, border) = NoteFlowColors.noteTint(note.color, darkTheme)
     val (done, total) = if (lockedHidden) 0 to 0 else note.checklistProgress()
     val firstPhoto = if (lockedHidden) null else note.firstPhotoUrl()
     val excerpt = if (lockedHidden) "" else note.plainTextSummary()
 
-    Surface(
-        onClick = onSelect,
-        shape = RoundedCornerShape(14.dp),
-        color = bg,
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else border,
-                shape = RoundedCornerShape(14.dp)
-            )
+    NfCard(
+        modifier = modifier.fillMaxWidth(),
+        background = bg,
+        borderColor = if (selected) scheme.primary else border,
+        borderWidth = if (selected) 1.5.dp else 1.dp,
+        stripe = if (note.color != "default") border else null,
+        onClick = onSelect
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (note.isPinned) {
-                            Icon(Icons.Rounded.PushPin, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
-                        }
-                        if (note.isLocked) {
-                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = NoteFlowColors.VaultViolet, modifier = Modifier.size(15.dp))
-                        }
+                        if (note.isPinned) Icon(Icons.Rounded.PushPin, contentDescription = "Pinned", tint = scheme.primary, modifier = Modifier.size(15.dp))
+                        if (note.isLocked) Icon(Icons.Rounded.Lock, contentDescription = "Locked", tint = NoteFlowColors.VaultViolet, modifier = Modifier.size(15.dp))
                         Text(
                             note.title.ifBlank { "Untitled Note" },
                             style = MaterialTheme.typography.titleMedium,
@@ -240,8 +244,9 @@ fun NoteCardItem(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (section != null) {
-                        Text(section.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val updatedLabel = relativeTime(note.updatedAt)
+                    if (updatedLabel.isNotEmpty()) {
+                        Text(updatedLabel, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     }
                 }
                 if (!firstPhoto.isNullOrBlank()) {
@@ -249,7 +254,7 @@ fun NoteCardItem(
                         model = resolveUrl(firstPhoto),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
+                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(NfRadius.sm))
                     )
                 }
             }
@@ -258,72 +263,53 @@ fun NoteCardItem(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .clip(RoundedCornerShape(NfRadius.sm))
+                        .background(scheme.surfaceVariant)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = NoteFlowColors.VaultViolet, modifier = Modifier.size(14.dp))
-                    Text("Locked note — enter PIN to view", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Locked note — enter PIN to view", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 }
             } else if (excerpt.isNotBlank()) {
-                Text(
-                    excerpt,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(excerpt, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
 
-            if (!lockedHidden && (total > 0 || note.tags.isNotEmpty())) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+            if (!lockedHidden && (total > 0 || note.tags.isNotEmpty() || section != null)) {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (total > 0) {
-                        Surface(
-                            shape = CircleShape,
-                            color = (if (done == total) NoteFlowColors.SuccessGreen else MaterialTheme.colorScheme.primary).copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                "$done/$total done",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (done == total) NoteFlowColors.SuccessGreen else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
+                        NfChip(
+                            text = "$done/$total",
+                            icon = Icons.Rounded.CheckBox,
+                            tint = if (done == total) NoteFlowColors.SuccessGreen else scheme.primary
+                        )
                     }
-                    note.tags.take(4).forEach { tag ->
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
-                            Text(
-                                "#$tag",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
+                    if (section != null) NfChip(text = section.name, icon = Icons.Rounded.Folder)
+                    note.tags.take(3).forEach { tag -> NfChip(text = "#$tag") }
                 }
             }
 
             if (isTrash) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onRestore, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp)) {
-                        Text("Restore")
-                    }
-                    Button(
-                        onClick = onPermanentDelete,
-                        colors = ButtonDefaults.buttonColors(containerColor = NoteFlowColors.DangerRed),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Delete")
-                    }
+                    NfButton(text = "Restore", onClick = onRestore, style = NfButtonStyle.Secondary, icon = Icons.Rounded.Restore, height = 36.dp, modifier = Modifier.weight(1f))
+                    NfButton(text = "Delete", onClick = onPermanentDelete, style = NfButtonStyle.Danger, icon = Icons.Rounded.DeleteForever, height = 36.dp, modifier = Modifier.weight(1f))
                 }
             }
         }
+    }
+}
+
+private fun relativeTime(iso: String): String {
+    val ts = runCatching { java.time.Instant.parse(iso.replace(" ", "T").let { if (it.endsWith("Z")) it else "${it}Z" }) }.getOrNull()
+        ?: return ""
+    val secs = java.time.Duration.between(ts, java.time.Instant.now()).seconds.coerceAtLeast(0)
+    return when {
+        secs < 45 -> "Just now"
+        secs < 3600 -> "${secs / 60}m ago"
+        secs < 86400 -> "${secs / 3600}h ago"
+        secs < 86400 * 7 -> "${secs / 86400}d ago"
+        else -> java.time.format.DateTimeFormatter.ofPattern("MMM d").withZone(java.time.ZoneId.systemDefault()).format(ts)
     }
 }
 
@@ -340,21 +326,35 @@ fun NoteEditorScreen(
     onPickPhoto: (String) -> Unit,
     onPickFile: (String) -> Unit
 ) {
+    val scheme = MaterialTheme.colorScheme
+
     if (note.isLocked && !state.pinUnlocked) {
-        Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding(), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(scheme.background)
+                .statusBarsPadding()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
             if (showBackButton) {
-                IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(12.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                }
+                NfIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    onClick = onBack,
+                    tint = scheme.onSurface,
+                    modifier = Modifier.align(Alignment.TopStart)
+                )
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Rounded.Lock, contentDescription = null, tint = NoteFlowColors.VaultViolet, modifier = Modifier.size(48.dp))
-                Text(note.title.ifBlank { "Locked Note" }, style = MaterialTheme.typography.titleLarge)
-                Text("Enter your Vault PIN or use biometrics to view.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = onRequestUnlock, shape = RoundedCornerShape(12.dp)) {
-                    Text("Unlock Note")
-                }
-            }
+            NfEmptyState(
+                icon = Icons.Rounded.Lock,
+                tint = NoteFlowColors.VaultViolet,
+                title = note.title.ifBlank { "Locked note" },
+                body = "Enter your Vault PIN or use biometrics to view this note.",
+                actionLabel = "Unlock note",
+                onAction = onRequestUnlock,
+                modifier = Modifier.widthIn(max = 420.dp)
+            )
         }
         return
     }
@@ -365,17 +365,17 @@ fun NoteEditorScreen(
     }
     var tagInput by remember(note.id) { mutableStateOf("") }
     var showColorRow by remember(note.id) { mutableStateOf(false) }
-    var showFolderMenu by remember(note.id) { mutableStateOf(false) }
+    var showFolderPicker by remember(note.id) { mutableStateOf(false) }
+    var languagePickerFor by remember(note.id) { mutableStateOf<String?>(null) }
 
-    // Keep photo/file blocks added asynchronously in sync
     LaunchedEffect(note.blocks.size) {
         if (note.blocks.size > blocks.size) blocks = note.blocks
     }
 
     val (tintBg, _) = NoteFlowColors.noteTint(note.color, darkTheme)
-    val bgColor = if (note.color == "default") MaterialTheme.colorScheme.background else tintBg
-    val primary = MaterialTheme.colorScheme.primary
-    val ink = MaterialTheme.colorScheme.onBackground
+    val bgColor = if (note.color == "default") scheme.background else tintBg
+    val primary = scheme.primary
+    val ink = scheme.onBackground
 
     fun commit(nextTitle: String = title, nextBlocks: List<NoteBlock> = blocks, debounce: Boolean = true) {
         title = nextTitle
@@ -383,470 +383,431 @@ fun NoteEditorScreen(
         vm.updateNote(note.copy(title = nextTitle, blocks = nextBlocks), debounce = debounce)
     }
 
+    fun addTag() {
+        val clean = tagInput.trim().removePrefix("#")
+        if (clean.isNotEmpty() && clean !in note.tags) vm.updateNote(note.copy(tags = note.tags + clean), debounce = false)
+        tagInput = ""
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(scheme.background)
             .background(bgColor)
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .imePadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(if (darkTheme) NoteFlowColors.ChromeDark else NoteFlowColors.SurfaceLight)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (showBackButton) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                        }
-                    }
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
-                        Text(
-                            text = when {
-                                state.isSyncing -> "Saving…"
-                                state.isOffline -> "Offline"
-                                else -> "Saved"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-                Row {
-                    IconButton(onClick = { vm.updateNote(note.copy(isPinned = !note.isPinned), debounce = false) }) {
-                        Icon(
-                            Icons.Rounded.PushPin,
-                            contentDescription = "Pin",
-                            tint = if (note.isPinned) primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = {
-                        if (!note.isLocked && !state.hasPinCode) {
-                            onRequestPinSetup { vm.updateNote(note.copy(isLocked = true), debounce = false) }
-                        } else {
-                            vm.updateNote(note.copy(isLocked = !note.isLocked), debounce = false)
-                        }
-                    }) {
-                        Icon(
-                            if (note.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                            contentDescription = "Lock",
-                            tint = if (note.isLocked) NoteFlowColors.VaultViolet else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = { showColorRow = !showColorRow }) {
-                        Icon(Icons.Rounded.Palette, contentDescription = "Tint")
-                    }
-                    IconButton(onClick = {
-                        vm.trashNote(note.id)
-                        if (showBackButton) onBack()
-                    }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Trash", tint = NoteFlowColors.DangerRed)
-                    }
-                }
-            }
-
-            if (showColorRow) {
+            Column(Modifier.background(if (darkTheme) NoteFlowColors.ChromeDark else NoteFlowColors.SurfaceLight).statusBarsPadding()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (showBackButton) {
+                        NfIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack, tint = ink)
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    NfChip(
+                        text = when {
+                            state.isSyncing -> "Saving…"
+                            state.isOffline -> if (state.pendingOpsCount > 0) "Offline · ${state.pendingOpsCount}" else "Offline"
+                            else -> "Saved"
+                        },
+                        icon = if (state.isOffline) Icons.Rounded.CloudOff else Icons.Rounded.CloudDone,
+                        tint = if (state.isOffline) Color(0xFFF59E0B) else null
+                    )
+                    Spacer(Modifier.weight(1f))
+                    NfIconButton(
+                        icon = Icons.Rounded.PushPin,
+                        contentDescription = "Pin",
+                        active = note.isPinned,
+                        onClick = { vm.updateNote(note.copy(isPinned = !note.isPinned), debounce = false) }
+                    )
+                    NfIconButton(
+                        icon = if (note.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                        contentDescription = "Lock",
+                        active = note.isLocked,
+                        activeTint = NoteFlowColors.VaultViolet,
+                        onClick = {
+                            if (!note.isLocked && !state.hasPinCode) {
+                                onRequestPinSetup { vm.updateNote(note.copy(isLocked = true), debounce = false) }
+                            } else {
+                                vm.updateNote(note.copy(isLocked = !note.isLocked), debounce = false)
+                            }
+                        }
+                    )
+                    NfIconButton(icon = Icons.Rounded.Palette, contentDescription = "Tint", active = showColorRow, onClick = { showColorRow = !showColorRow })
+                    NfIconButton(
+                        icon = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Move to trash",
+                        tint = NoteFlowColors.DangerRed,
+                        onClick = {
+                            vm.trashNote(note.id)
+                            if (showBackButton) onBack()
+                        }
+                    )
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
+            }
+
+            AnimatedVisibility(visible = showColorRow, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(scheme.surface)
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Text("Tint", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                     NoteFlowColors.noteColorSwatches.forEach { (key, swatch) ->
+                        val active = note.color == key
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
+                                .nfClickable(pressedScale = 0.88f) { vm.updateNote(note.copy(color = key), debounce = false) }
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(NfRadius.sm))
                                 .background(swatch)
-                                .border(2.dp, if (note.color == key) ink else Color.Transparent, CircleShape)
-                                .clickable {
-                                    vm.updateNote(note.copy(color = key), debounce = false)
-                                    showColorRow = false
-                                },
+                                .border(2.dp, if (active) ink else Color.Transparent, RoundedCornerShape(NfRadius.sm)),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (note.color == key) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            if (active) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                         }
                     }
                 }
             }
 
-            // Scrollable Editor Body
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
-                    .padding(bottom = 84.dp),
+                    .padding(horizontal = 18.dp, vertical = 16.dp)
+                    .padding(bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 BasicTextField(
                     value = title,
                     onValueChange = { commit(nextTitle = it) },
-                    textStyle = MaterialTheme.typography.headlineSmall.copy(color = ink, fontWeight = FontWeight.Bold),
+                    textStyle = MaterialTheme.typography.headlineSmall.copy(color = ink, fontWeight = FontWeight.Bold, fontSize = 24.sp),
                     cursorBrush = SolidColor(primary),
                     decorationBox = { inner ->
-                        if (title.isEmpty()) Text("Note title…", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                        if (title.isEmpty()) Text("Note title…", style = MaterialTheme.typography.headlineSmall, fontSize = 24.sp, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
                         inner()
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Folder & Tag strip
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box {
-                        val currentSec = state.sections.firstOrNull { it.id == note.sectionId }
-                        Surface(
-                            onClick = { showFolderMenu = true },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Rounded.Folder, contentDescription = null, tint = primary, modifier = Modifier.size(15.dp))
-                                Text(currentSec?.name ?: "Unfiled", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                        DropdownMenu(expanded = showFolderMenu, onDismissRequest = { showFolderMenu = false }) {
-                            DropdownMenuItem(text = { Text("Unfiled") }, onClick = {
-                                vm.updateNote(note.copy(sectionId = null), debounce = false)
-                                showFolderMenu = false
-                            })
-                            state.sections.forEach { sec ->
-                                DropdownMenuItem(text = { Text(sec.name) }, onClick = {
-                                    vm.updateNote(note.copy(sectionId = sec.id), debounce = false)
-                                    showFolderMenu = false
-                                })
-                            }
-                        }
-                    }
-
+                    val currentSection = state.sections.firstOrNull { it.id == note.sectionId }
+                    NfChip(text = currentSection?.name ?: "Unfiled", icon = Icons.Rounded.Folder, outlined = true, onClick = { showFolderPicker = true })
                     note.tags.forEach { tag ->
-                        Surface(
-                            onClick = { vm.updateNote(note.copy(tags = note.tags - tag), debounce = false) },
-                            shape = CircleShape,
-                            color = primary.copy(alpha = 0.14f)
-                        ) {
-                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("#$tag", style = MaterialTheme.typography.labelMedium, color = primary)
-                                Icon(Icons.Rounded.Close, contentDescription = "Remove tag", tint = primary, modifier = Modifier.size(13.dp))
-                            }
-                        }
+                        NfChip(
+                            text = "#$tag  ×",
+                            tint = primary,
+                            onClick = { vm.updateNote(note.copy(tags = note.tags - tag), debounce = false) }
+                        )
                     }
-
                     Row(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                            .clip(RoundedCornerShape(NfRadius.sm))
+                            .border(1.dp, nfBorderStrong(), RoundedCornerShape(NfRadius.sm))
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(Icons.Rounded.Tag, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(4.dp))
                         BasicTextField(
                             value = tagInput,
                             onValueChange = { tagInput = it },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.labelMedium.copy(color = ink),
                             cursorBrush = SolidColor(primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { addTag() }),
                             decorationBox = { inner ->
-                                if (tagInput.isEmpty()) Text("+ tag", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (tagInput.isEmpty()) Text("Add tag", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                                 inner()
                             },
-                            modifier = Modifier.widthIn(min = 52.dp, max = 110.dp)
+                            modifier = Modifier.widthIn(min = 52.dp, max = 120.dp)
                         )
                         if (tagInput.isNotBlank()) {
-                            Icon(
-                                Icons.Rounded.Add,
-                                contentDescription = "Add tag",
-                                tint = primary,
-                                modifier = Modifier.size(16.dp).clickable {
-                                    val clean = tagInput.trim().removePrefix("#")
-                                    if (clean.isNotEmpty() && clean !in note.tags) {
-                                        vm.updateNote(note.copy(tags = note.tags + clean), debounce = false)
-                                    }
-                                    tagInput = ""
-                                }
-                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Rounded.Add, contentDescription = "Add tag", tint = primary, modifier = Modifier.size(16.dp).nfClickable { addTag() })
                         }
                     }
                 }
 
-                // Ordered Blocks
                 blocks.forEach { block ->
-                    when (block.type) {
-                        "text" -> {
-                            BasicTextField(
-                                value = block.content.orEmpty(),
-                                onValueChange = { txt ->
-                                    commit(nextBlocks = blocks.map { if (it.id == block.id) it.copy(content = txt) else it })
-                                },
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink),
-                                cursorBrush = SolidColor(primary),
-                                decorationBox = { inner ->
-                                    if (block.content.isNullOrEmpty()) {
-                                        Text("Start writing Markdown or thoughts…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                                    }
-                                    inner()
-                                },
-                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 72.dp)
-                            )
-                        }
-                        "checklist" -> {
-                            val listItems = block.items.orEmpty()
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text("Checklist · ${listItems.count { it.checked }}/${listItems.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp).clickable {
-                                            commit(nextBlocks = blocks.filterNot { it.id == block.id }, debounce = false)
-                                        })
-                                    }
-                                    listItems.forEach { item ->
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Checkbox(
-                                                checked = item.checked,
-                                                onCheckedChange = { checked ->
-                                                    val updatedItems = listItems.map { if (it.id == item.id) it.copy(checked = checked) else it }
-                                                    commit(nextBlocks = blocks.map { if (it.id == block.id) it.copy(items = updatedItems) else it }, debounce = false)
-                                                }
-                                            )
-                                            BasicTextField(
-                                                value = item.text,
-                                                onValueChange = { txt ->
-                                                    val updatedItems = listItems.map { if (it.id == item.id) it.copy(text = txt) else it }
-                                                    commit(nextBlocks = blocks.map { if (it.id == block.id) it.copy(items = updatedItems) else it })
-                                                },
-                                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                                    color = if (item.checked) MaterialTheme.colorScheme.onSurfaceVariant else ink,
-                                                    textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None
-                                                ),
-                                                cursorBrush = SolidColor(primary),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
-                                    TextButton(onClick = {
-                                        val nextItems = listItems + ChecklistItem(UUID.randomUUID().toString(), "", false)
-                                        commit(nextBlocks = blocks.map { if (it.id == block.id) it.copy(items = nextItems) else it }, debounce = false)
-                                    }) {
-                                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Add item")
-                                    }
-                                }
-                            }
-                        }
-                        "bullet" -> {
-                            val listItems = block.bulletItems.orEmpty()
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Bullet List", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp).clickable {
-                                            commit(nextBlocks = blocks.filterNot { it.id == block.id }, debounce = false)
-                                        })
-                                    }
-                                    listItems.forEach { item ->
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Box(Modifier.size(6.dp).clip(CircleShape).background(primary))
-                                            BasicTextField(
-                                                value = item.text,
-                                                onValueChange = { txt ->
-                                                    val nextItems = listItems.map { if (it.id == item.id) it.copy(text = txt) else it }
-                                                    commit(nextBlocks = blocks.map { if (it.id == block.id) it.copy(bulletItems = nextItems) else it })
-                                                },
-                                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink),
-                                                cursorBrush = SolidColor(primary),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
-                                    TextButton(onClick = {
-                                        val nextItems = listItems + BulletItem(UUID.randomUUID().toString(), "")
-                                        commit(nextBlocks = blocks.map { if (it.id == block.id) it.copy(bulletItems = nextItems) else it }, debounce = false)
-                                    }) {
-                                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Add bullet")
-                                    }
-                                }
-                            }
-                        }
-                        "code" -> {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(block.language ?: "code", style = MaterialTheme.typography.labelMedium, color = primary)
-                                        Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp).clickable {
-                                            commit(nextBlocks = blocks.filterNot { it.id == block.id }, debounce = false)
-                                        })
-                                    }
-                                    BasicTextField(
-                                        value = block.code.orEmpty(),
-                                        onValueChange = { codeTxt ->
-                                            commit(nextBlocks = blocks.map { if (it.id == block.id) it.copy(code = codeTxt) else it })
-                                        },
-                                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = ink),
-                                        cursorBrush = SolidColor(primary),
-                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 64.dp)
-                                    )
-                                }
-                            }
-                        }
-                        "photo" -> {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
-                            ) {
-                                Column {
-                                    Box {
-                                        AsyncImage(
-                                            model = vm.api.resolveFileUrl(block.url),
-                                            contentDescription = block.caption,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp)
-                                        )
-                                        IconButton(
-                                            onClick = { commit(nextBlocks = blocks.filterNot { it.id == block.id }, debounce = false) },
-                                            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f))
-                                        ) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "Remove photo", tint = Color.White, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                    BasicTextField(
-                                        value = block.caption.orEmpty(),
-                                        onValueChange = { cap ->
-                                            commit(nextBlocks = blocks.map { if (it.id == block.id) it.copy(caption = cap) else it })
-                                        },
-                                        textStyle = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
-                                        decorationBox = { inner ->
-                                            if (block.caption.isNullOrEmpty()) Text("Add caption…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-                                            inner()
-                                        },
-                                        modifier = Modifier.fillMaxWidth().padding(10.dp)
-                                    )
-                                }
-                            }
-                        }
-                        "file" -> {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Description, contentDescription = null, tint = primary)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(block.filename ?: "Attachment", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${((block.size ?: 0L) / 1024L).coerceAtLeast(1)} KB", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    IconButton(onClick = { commit(nextBlocks = blocks.filterNot { it.id == block.id }, debounce = false) }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Remove")
-                                    }
-                                }
-                            }
-                        }
+                    key(block.id) {
+                        EditorBlock(
+                            block = block,
+                            ink = ink,
+                            resolveUrl = vm.api::resolveFileUrl,
+                            onChange = { updated, immediate ->
+                                commit(nextBlocks = blocks.map { if (it.id == block.id) updated else it }, debounce = !immediate)
+                            },
+                            onRemove = {
+                                val next = blocks.filterNot { it.id == block.id }
+                                commit(nextBlocks = next.ifEmpty { listOf(NoteBlock(id = UUID.randomUUID().toString(), type = "text", content = "")) }, debounce = false)
+                            },
+                            onPickLanguage = { languagePickerFor = block.id }
+                        )
                     }
                 }
             }
         }
 
-        // Floating Glass Quick-Format & Block Insertion Toolbar (identical to Web & iOS)
+        // Floating glass block/format bar (matches web and iOS)
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp)
-                .noteflowGlass(LocalShellHaze.current, CircleShape, darkTheme)
+                .noteflowGlass(LocalShellHaze.current, RoundedCornerShape(NfRadius.xl), darkTheme)
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = {
+            fun appendToText(snippet: String) {
                 val target = blocks.lastOrNull { it.type == "text" }
                 if (target != null) {
-                    val updated = (target.content.orEmpty()) + "\n## "
-                    commit(nextBlocks = blocks.map { if (it.id == target.id) it.copy(content = updated) else it }, debounce = false)
+                    commit(nextBlocks = blocks.map { if (it.id == target.id) it.copy(content = target.content.orEmpty() + snippet) else it }, debounce = false)
+                } else {
+                    commit(nextBlocks = blocks + NoteBlock(id = UUID.randomUUID().toString(), type = "text", content = snippet), debounce = false)
                 }
-            }) { Icon(Icons.Rounded.Title, contentDescription = "Heading") }
-
-            IconButton(onClick = {
-                val target = blocks.lastOrNull { it.type == "text" }
-                if (target != null) {
-                    val updated = (target.content.orEmpty()) + "**bold**"
-                    commit(nextBlocks = blocks.map { if (it.id == target.id) it.copy(content = updated) else it }, debounce = false)
-                }
-            }) { Icon(Icons.Rounded.FormatBold, contentDescription = "Bold") }
-
-            IconButton(onClick = {
-                commit(
-                    nextBlocks = blocks + NoteBlock(
-                        id = UUID.randomUUID().toString(),
-                        type = "checklist",
-                        items = listOf(ChecklistItem(UUID.randomUUID().toString(), "", false))
-                    ),
-                    debounce = false
-                )
-            }) { Icon(Icons.Rounded.CheckBox, contentDescription = "Add Checklist", tint = primary) }
-
-            IconButton(onClick = {
-                commit(
-                    nextBlocks = blocks + NoteBlock(
-                        id = UUID.randomUUID().toString(),
-                        type = "bullet",
-                        bulletItems = listOf(BulletItem(UUID.randomUUID().toString(), ""))
-                    ),
-                    debounce = false
-                )
-            }) { Icon(Icons.Rounded.FormatListBulleted, contentDescription = "Add Bullets", tint = primary) }
-
-            IconButton(onClick = {
-                commit(
-                    nextBlocks = blocks + NoteBlock(
-                        id = UUID.randomUUID().toString(),
-                        type = "code",
-                        code = "",
-                        language = "kotlin"
-                    ),
-                    debounce = false
-                )
-            }) { Icon(Icons.Rounded.Code, contentDescription = "Add Code", tint = primary) }
-
-            IconButton(onClick = { onPickPhoto(note.id) }) {
-                Icon(Icons.Rounded.Image, contentDescription = "Add Photo", tint = primary)
             }
+            NfIconButton(icon = Icons.Rounded.Title, contentDescription = "Heading", tint = ink, onClick = { appendToText("\n## ") })
+            NfIconButton(icon = Icons.Rounded.FormatBold, contentDescription = "Bold", tint = ink, onClick = { appendToText("**bold**") })
+            NfIconButton(icon = Icons.Rounded.FormatItalic, contentDescription = "Italic", tint = ink, onClick = { appendToText("*italic*") })
+            NfIconButton(icon = Icons.Rounded.FormatQuote, contentDescription = "Quote", tint = ink, onClick = { appendToText("\n> ") })
+            Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(20.dp).background(nfBorderStrong()))
+            NfIconButton(icon = Icons.Rounded.CheckBox, contentDescription = "Add checklist", tint = primary, onClick = {
+                commit(
+                    nextBlocks = blocks + NoteBlock(id = UUID.randomUUID().toString(), type = "checklist", items = listOf(ChecklistItem(UUID.randomUUID().toString(), "", false))),
+                    debounce = false
+                )
+            })
+            NfIconButton(icon = Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = "Add bullets", tint = primary, onClick = {
+                commit(
+                    nextBlocks = blocks + NoteBlock(id = UUID.randomUUID().toString(), type = "bullet", bulletItems = listOf(BulletItem(UUID.randomUUID().toString(), ""))),
+                    debounce = false
+                )
+            })
+            NfIconButton(icon = Icons.Rounded.Code, contentDescription = "Add code", tint = primary, onClick = {
+                commit(nextBlocks = blocks + NoteBlock(id = UUID.randomUUID().toString(), type = "code", code = "", language = "kotlin"), debounce = false)
+            })
+            NfIconButton(icon = Icons.Rounded.Image, contentDescription = "Add photo", tint = primary, onClick = { onPickPhoto(note.id) })
+            NfIconButton(icon = Icons.Rounded.AttachFile, contentDescription = "Add file", tint = primary, onClick = { onPickFile(note.id) })
+        }
+    }
 
-            IconButton(onClick = { onPickFile(note.id) }) {
-                Icon(Icons.Rounded.AttachFile, contentDescription = "Add File", tint = primary)
+    if (showFolderPicker) {
+        NfSelectDialog(
+            title = "Move to folder",
+            options = listOf<Pair<String?, String>>(null to "Unfiled") + state.sections.map { it.id to it.name },
+            selected = note.sectionId,
+            onSelect = { vm.updateNote(note.copy(sectionId = it), debounce = false) },
+            onDismiss = { showFolderPicker = false }
+        )
+    }
+
+    val languageBlock = blocks.firstOrNull { it.id == languagePickerFor }
+    if (languageBlock != null) {
+        NfSelectDialog(
+            title = "Code language",
+            options = CODE_LANGUAGES.map { it to it },
+            selected = languageBlock.language ?: "plaintext",
+            onSelect = { lang -> commit(nextBlocks = blocks.map { if (it.id == languageBlock.id) it.copy(language = lang) else it }, debounce = false) },
+            onDismiss = { languagePickerFor = null }
+        )
+    }
+}
+
+@Composable
+private fun BlockHeader(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onRemove: () -> Unit, trailing: @Composable RowScope.() -> Unit = {}) {
+    val scheme = MaterialTheme.colorScheme
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        trailing()
+        NfIconButton(icon = Icons.Rounded.Close, contentDescription = "Remove block", onClick = onRemove, size = 28.dp, iconSize = 16.dp)
+    }
+}
+
+@Composable
+private fun EditorBlock(
+    block: NoteBlock,
+    ink: Color,
+    resolveUrl: (String?) -> String,
+    onChange: (NoteBlock, Boolean) -> Unit,
+    onRemove: () -> Unit,
+    onPickLanguage: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val primary = scheme.primary
+    when (block.type) {
+        "text" -> BasicTextField(
+            value = block.content.orEmpty(),
+            onValueChange = { onChange(block.copy(content = it), false) },
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink, lineHeight = 24.sp),
+            cursorBrush = SolidColor(primary),
+            decorationBox = { inner ->
+                if (block.content.isNullOrEmpty()) {
+                    Text("Start writing Markdown or thoughts…", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
+                }
+                inner()
+            },
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 72.dp)
+        )
+
+        "checklist" -> {
+            val items = block.items.orEmpty()
+            val done = items.count { it.checked }
+            NfCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BlockHeader(Icons.Rounded.CheckBox, "Checklist · $done/${items.size}", onRemove) {
+                        if (done > 0) {
+                            Text(
+                                "Clear done",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = primary,
+                                modifier = Modifier.padding(end = 6.dp).nfClickable { onChange(block.copy(items = items.filterNot { it.checked }), true) }
+                            )
+                        }
+                    }
+                    NfProgressBar(fraction = if (items.isEmpty()) 0f else done.toFloat() / items.size)
+                    items.forEach { item ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            NfCheckbox(
+                                checked = item.checked,
+                                onCheckedChange = { checked ->
+                                    onChange(block.copy(items = items.map { if (it.id == item.id) it.copy(checked = checked) else it }), true)
+                                }
+                            )
+                            BasicTextField(
+                                value = item.text,
+                                onValueChange = { txt -> onChange(block.copy(items = items.map { if (it.id == item.id) it.copy(text = txt) else it }), false) },
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = if (item.checked) scheme.onSurfaceVariant else ink,
+                                    textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None
+                                ),
+                                cursorBrush = SolidColor(primary),
+                                decorationBox = { inner ->
+                                    if (item.text.isEmpty()) Text("To-do item…", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
+                                    inner()
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    NfChip(
+                        text = "Add item",
+                        icon = Icons.Rounded.Add,
+                        tint = primary,
+                        onClick = { onChange(block.copy(items = items + ChecklistItem(UUID.randomUUID().toString(), "", false)), true) }
+                    )
+                }
+            }
+        }
+
+        "bullet" -> {
+            val items = block.bulletItems.orEmpty()
+            NfCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BlockHeader(Icons.AutoMirrored.Rounded.FormatListBulleted, "Bullet list", onRemove)
+                    items.forEach { item ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.size(6.dp).clip(RoundedCornerShape(2.dp)).background(primary))
+                            BasicTextField(
+                                value = item.text,
+                                onValueChange = { txt -> onChange(block.copy(bulletItems = items.map { if (it.id == item.id) it.copy(text = txt) else it }), false) },
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink),
+                                cursorBrush = SolidColor(primary),
+                                decorationBox = { inner ->
+                                    if (item.text.isEmpty()) Text("List item…", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
+                                    inner()
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    NfChip(
+                        text = "Add bullet",
+                        icon = Icons.Rounded.Add,
+                        tint = primary,
+                        onClick = { onChange(block.copy(bulletItems = items + BulletItem(UUID.randomUUID().toString(), "")), true) }
+                    )
+                }
+            }
+        }
+
+        "code" -> NfCard(modifier = Modifier.fillMaxWidth(), background = scheme.surfaceVariant) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BlockHeader(Icons.Rounded.Code, "Code", onRemove) {
+                    NfChip(text = block.language ?: "plaintext", icon = Icons.Rounded.ExpandMore, outlined = true, onClick = onPickLanguage)
+                    Spacer(Modifier.width(4.dp))
+                }
+                BasicTextField(
+                    value = block.code.orEmpty(),
+                    onValueChange = { onChange(block.copy(code = it), false) },
+                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = ink, lineHeight = 20.sp),
+                    cursorBrush = SolidColor(primary),
+                    decorationBox = { inner ->
+                        if (block.code.isNullOrEmpty()) Text("// Paste or write code…", fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
+                        inner()
+                    },
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 64.dp)
+                )
+            }
+        }
+
+        "photo" -> NfCard(modifier = Modifier.fillMaxWidth()) {
+            Box {
+                AsyncImage(
+                    model = resolveUrl(block.url),
+                    contentDescription = block.caption,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(NfRadius.md))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                ) {
+                    NfIconButton(icon = Icons.Rounded.Close, contentDescription = "Remove photo", tint = Color.White, onClick = onRemove, size = 32.dp, iconSize = 17.dp)
+                }
+            }
+            BasicTextField(
+                value = block.caption.orEmpty(),
+                onValueChange = { onChange(block.copy(caption = it), false) },
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = scheme.onSurfaceVariant),
+                cursorBrush = SolidColor(primary),
+                decorationBox = { inner ->
+                    if (block.caption.isNullOrEmpty()) Text("Add a caption…", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
+                    inner()
+                },
+                modifier = Modifier.fillMaxWidth().padding(12.dp)
+            )
+        }
+
+        "file" -> NfCard(modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                NfTile(icon = Icons.Rounded.Description)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(block.filename ?: "Attachment", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${((block.size ?: 0L) / 1024L).coerceAtLeast(1)} KB", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
+                NfIconButton(icon = Icons.Rounded.Close, contentDescription = "Remove attachment", onClick = onRemove)
             }
         }
     }

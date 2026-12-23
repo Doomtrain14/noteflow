@@ -26,21 +26,19 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['noteflow-icon.svg', 'fonts/outfit_variable.ttf'],
+      includeAssets: ['noteflow-icon.svg', 'icons/*.png', 'fonts/outfit_variable.ttf'],
       manifest: {
         name: 'NoteFlow',
         short_name: 'NoteFlow',
         description: 'Fast, private, cross-platform note taking.',
-        theme_color: '#448AFF',
+        theme_color: '#3F63F2',
         background_color: '#F6F7F9',
         display: 'standalone',
         icons: [
-          {
-            src: '/noteflow-icon.svg',
-            sizes: '512x512',
-            type: 'image/svg+xml',
-            purpose: 'any maskable',
-          },
+          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: '/noteflow-icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
         ],
       },
     }),

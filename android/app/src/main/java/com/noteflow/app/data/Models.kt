@@ -5,6 +5,25 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import java.security.MessageDigest
 
+private val markdownRules: List<Pair<Regex, String>> = listOf(
+    Regex("```[\\s\\S]*?```") to " ",
+    Regex("(?m)^\\s{0,3}#{1,6}\\s+") to "",
+    Regex("(?m)^\\s{0,3}>\\s?") to "",
+    Regex("(?m)^\\s*[-*+]\\s+\\[[ xX]\\]\\s+") to "",
+    Regex("(?m)^\\s*[-*+]\\s+") to "",
+    Regex("(?m)^\\s*\\d+\\.\\s+") to "",
+    Regex("!\\[([^\\]]*)\\]\\([^)]*\\)") to "$1",
+    Regex("\\[([^\\]]+)\\]\\([^)]*\\)") to "$1",
+    Regex("(\\*\\*|__)(.*?)\\1") to "$2",
+    Regex("(\\*|_)(.*?)\\1") to "$2",
+    Regex("~~(.*?)~~") to "$1",
+    Regex("`([^`]+)`") to "$1",
+    Regex("(?m)^-{3,}$") to "",
+)
+
+/** Same rules as the web client's stripMarkdown so excerpts read identically on every platform. */
+fun stripMarkdown(md: String): String = markdownRules.fold(md) { acc, (re, rep) -> re.replace(acc, rep) }
+
 @Serializable
 data class ChecklistItem(
     val id: String,
@@ -54,7 +73,7 @@ data class Note(
 ) {
     fun plainTextSummary(): String = blocks.mapNotNull { b ->
         when (b.type) {
-            "text" -> b.content
+            "text" -> b.content?.let(::stripMarkdown)
             "checklist" -> b.items?.joinToString(" ") { it.text }
             "bullet" -> b.bulletItems?.joinToString(" ") { it.text } ?: b.items?.joinToString(" ") { it.text }
             "code" -> b.code

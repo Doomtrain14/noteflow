@@ -142,10 +142,10 @@ fun NoteFlowFloatingNavBar(
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onExpand()
                     },
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(14.dp),
                     color = Color.Transparent,
                     contentColor = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.noteflowGlass(LocalShellHaze.current, CircleShape, darkTheme)
+                    modifier = Modifier.noteflowGlass(LocalShellHaze.current, RoundedCornerShape(14.dp), darkTheme)
                 ) {
                     Row(
                         modifier = Modifier.height(50.dp).padding(start = 7.dp, end = 14.dp),
@@ -153,7 +153,7 @@ fun NoteFlowFloatingNavBar(
                     ) {
                         Box {
                             Box(
-                                modifier = Modifier.size(36.dp).clip(CircleShape).background(primary),
+                                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(primary),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(activeItem.selectedIcon, contentDescription = activeItem.label, tint = Color.White, modifier = Modifier.size(19.dp))
@@ -163,10 +163,10 @@ fun NoteFlowFloatingNavBar(
                                     Modifier
                                         .align(Alignment.TopEnd)
                                         .size(11.dp)
-                                        .clip(CircleShape)
+                                        .clip(RoundedCornerShape(3.dp))
                                         .background(glassBg)
                                         .padding(2.dp)
-                                        .clip(CircleShape)
+                                        .clip(RoundedCornerShape(3.dp))
                                         .background(NoteFlowColors.DangerRed)
                                 )
                             }
@@ -180,13 +180,13 @@ fun NoteFlowFloatingNavBar(
             }
         } else {
             Surface(
-                shape = RoundedCornerShape(30.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .widthIn(max = 560.dp)
                     .fillMaxWidth()
-                    .noteflowGlass(LocalShellHaze.current, RoundedCornerShape(30.dp), darkTheme)
+                    .noteflowGlass(LocalShellHaze.current, RoundedCornerShape(16.dp), darkTheme)
             ) {
                 BoxWithConstraints(modifier = Modifier.height(FloatingNavBarHeight).padding(horizontal = 6.dp)) {
                     val itemWidth = maxWidth / items.size.coerceAtLeast(1)
@@ -201,7 +201,7 @@ fun NoteFlowFloatingNavBar(
                             .width(itemWidth)
                             .fillMaxHeight()
                             .padding(horizontal = 3.dp, vertical = 7.dp)
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(primary.copy(alpha = 0.15f))
                     )
                     Row(modifier = Modifier.fillMaxSize()) {
@@ -217,7 +217,7 @@ fun NoteFlowFloatingNavBar(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .clip(RoundedCornerShape(22.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
@@ -244,10 +244,10 @@ fun NoteFlowFloatingNavBar(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(RoundedCornerShape(5.dp))
                                                 .background(glassBg)
                                                 .padding(1.5.dp)
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(RoundedCornerShape(5.dp))
                                                 .background(NoteFlowColors.DangerRed)
                                                 .widthIn(min = 16.dp)
                                                 .height(16.dp)

@@ -1,31 +1,44 @@
 package com.noteflow.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.noteflow.app.BuildConfig
+import com.noteflow.app.R
 import com.noteflow.app.ui.NoteFlowUiState
+import com.noteflow.app.ui.components.*
 
 @Composable
 fun AuthScreen(
@@ -43,12 +56,19 @@ fun AuthScreen(
     var editingServer by remember { mutableStateOf(false) }
     var serverDraft by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
 
-    val primary = MaterialTheme.colorScheme.primary
+    val scheme = MaterialTheme.colorScheme
+    val primary = scheme.primary
+    val canSubmit = !state.isLoading && password.length >= 6 &&
+        (if (isRegister) username.isNotBlank() && email.isNotBlank() else identifier.isNotBlank())
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(scheme.background)
+            .drawBehind {
+                drawRect(Brush.radialGradient(listOf(primary.copy(alpha = 0.18f), Color.Transparent), center = Offset(size.width * 0.18f, size.height * 0.12f), radius = size.width * 0.9f))
+                drawRect(Brush.radialGradient(listOf(Color(0x2914B8A6), Color.Transparent), center = Offset(size.width * 0.9f, size.height * 0.9f), radius = size.width * 0.9f))
+            }
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),
@@ -59,173 +79,149 @@ fun AuthScreen(
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .padding(horizontal = 22.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .size(84.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Brush.linearGradient(listOf(primary, Color(0xFF0D9488)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.EditNote, contentDescription = "NoteFlow", tint = Color.White, modifier = Modifier.size(44.dp))
-            }
-
+            Image(
+                painter = painterResource(R.drawable.noteflow_logo),
+                contentDescription = "NoteFlow",
+                modifier = Modifier.size(80.dp).shadow(12.dp, RoundedCornerShape(16.dp), spotColor = primary)
+            )
             Spacer(Modifier.height(16.dp))
             Text("NoteFlow", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             Text(
                 "Fast, private notes synced across iOS, Android & Web.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = scheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
-
             Spacer(Modifier.height(14.dp))
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { editingServer = !editingServer }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(Icons.Rounded.Dns, contentDescription = null, tint = primary, modifier = Modifier.size(16.dp))
-                Text(state.serverUrl, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                NfChip(text = state.serverUrl, icon = Icons.Rounded.Dns, onClick = { editingServer = !editingServer })
+                Spacer(Modifier.width(2.dp))
+                androidx.compose.material3.Icon(
+                    Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp).rotate(if (editingServer) 180f else 0f)
+                )
             }
 
-            if (editingServer) {
-                Spacer(Modifier.height(12.dp))
+            AnimatedVisibility(visible = editingServer, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(NfRadius.lg))
+                        .background(scheme.surfaceVariant)
+                        .padding(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
+                    NfTextField(
                         value = serverDraft,
                         onValueChange = { serverDraft = it },
-                        singleLine = true,
-                        label = { Text("Server URL") },
+                        placeholder = "https://notes.yourdomain.com",
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
+                        height = 42.dp,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
                     )
-                    Button(
-                        onClick = {
-                            onUpdateServer(serverDraft)
-                            editingServer = false
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.height(52.dp)
-                    ) {
-                        Text("Save")
-                    }
+                    NfButton(text = "Save", onClick = {
+                        onUpdateServer(serverDraft)
+                        editingServer = false
+                    }, height = 42.dp)
                 }
             }
 
             Spacer(Modifier.height(22.dp))
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(NfRadius.xl))
+                    .background(scheme.surface)
+                    .border(1.dp, scheme.outline, RoundedCornerShape(NfRadius.xl))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
+                NfSegmented(
+                    options = listOf(false to "Sign in", true to "Create account"),
+                    selected = isRegister,
+                    onSelect = { isRegister = it }
+                )
+
+                if (!isRegister) {
+                    FieldLabel("Email or username")
+                    NfTextField(value = identifier, onValueChange = { identifier = it }, placeholder = "you@example.com or username", modifier = Modifier.fillMaxWidth())
+                } else {
+                    FieldLabel("Username")
+                    NfTextField(value = username, onValueChange = { username = it }, placeholder = "yourname", modifier = Modifier.fillMaxWidth())
+                    FieldLabel("Email")
+                    NfTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        placeholder = "you@example.com",
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+                    )
+                }
+
+                FieldLabel("Password")
+                NfTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    placeholder = "••••••••",
+                    isPassword = !showPassword,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailing = {
+                        NfIconButton(
+                            icon = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (showPassword) "Hide password" else "Show password",
+                            onClick = { showPassword = !showPassword },
+                            size = 36.dp
+                        )
+                    }
+                )
+
+                AnimatedVisibility(visible = !state.errorMessage.isNullOrBlank()) {
+                    Text(
+                        state.errorMessage.orEmpty(),
+                        color = scheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(4.dp)
-                    ) {
-                        listOf(false to "Sign In", true to "Create Account").forEach { (reg, label) ->
-                            val selected = isRegister == reg
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
-                                    .clickable { isRegister = reg }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    if (!isRegister) {
-                        OutlinedTextField(
-                            value = identifier,
-                            onValueChange = { identifier = it },
-                            singleLine = true,
-                            label = { Text("Email or Username") },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                    } else {
-                        OutlinedTextField(
-                            value = username,
-                            onValueChange = { username = it },
-                            singleLine = true,
-                            label = { Text("Username") },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        OutlinedTextField(
-                            value = email,
-                            onValueChange = { email = it },
-                            singleLine = true,
-                            label = { Text("Email") },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        singleLine = true,
-                        label = { Text("Password") },
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
-                                Icon(if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                            .clip(RoundedCornerShape(NfRadius.md))
+                            .background(scheme.error.copy(alpha = 0.1f))
+                            .padding(10.dp)
                     )
-
-                    if (!state.errorMessage.isNullOrBlank()) {
-                        Text(state.errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    }
-
-                    Button(
-                        onClick = {
-                            if (isRegister) onRegister(username, email, password)
-                            else onLogin(identifier, password)
-                        },
-                        enabled = !state.isLoading && password.length >= 6 && (if (isRegister) username.isNotBlank() && email.isNotBlank() else identifier.isNotBlank()),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
-                    ) {
-                        if (state.isLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                        } else {
-                            Text(if (isRegister) "Create Account" else "Sign In", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
                 }
+
+                NfButton(
+                    text = if (isRegister) "Create account" else "Sign in",
+                    onClick = {
+                        if (isRegister) onRegister(username, email, password) else onLogin(identifier, password)
+                    },
+                    enabled = canSubmit,
+                    loading = state.isLoading,
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 46.dp
+                )
             }
 
             Spacer(Modifier.height(16.dp))
-            Text("NoteFlow v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("NoteFlow v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
     }
+}
+
+@Composable
+internal fun FieldLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 0.dp)
+    )
 }

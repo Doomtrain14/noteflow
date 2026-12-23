@@ -49,7 +49,7 @@ export function ShareView({ token }: { token: string }) {
   if (error || !note) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-canvas p-6 text-center">
-        <img src="/noteflow-icon.svg" alt="NoteFlow" className="h-14 w-14 rounded-[16px]" />
+        <img src="/noteflow-icon.svg" alt="NoteFlow" className="h-14 w-14" />
         <h1 className="text-xl font-bold text-ink">Link Unavailable</h1>
         <p className="text-sm text-muted">{error}</p>
       </div>
@@ -58,10 +58,10 @@ export function ShareView({ token }: { token: string }) {
 
   return (
     <div className="min-h-screen bg-canvas px-4 py-8">
-      <div className="nf-glass mx-auto max-w-[740px] rounded-[24px] p-6 sm:p-8 space-y-4">
+      <div className="nf-glass nf-sheen nf-rise-in mx-auto max-w-[740px] rounded-xl p-6 sm:p-8 space-y-4">
         <div className="flex items-center justify-between gap-2 border-b pb-4" style={{ borderColor: 'var(--border-subtle)' }}>
           <div className="flex items-center gap-2.5">
-            <img src="/noteflow-icon.svg" alt="NoteFlow" className="h-9 w-9 rounded-[10px]" />
+            <img src="/noteflow-icon.svg" alt="NoteFlow" className="h-9 w-9" />
             <div>
               <h1 className="text-xl font-bold text-ink">{note.title || 'Shared Note'}</h1>
               <p className="text-xs text-muted">
@@ -97,7 +97,7 @@ export function ShareView({ token }: { token: string }) {
                       className="flex w-full items-center gap-2.5 text-left"
                     >
                       <span
-                        className="flex h-5 w-5 items-center justify-center rounded-[6px] border"
+                        className="flex h-5 w-5 items-center justify-center rounded-[5px] border"
                         style={{
                           backgroundColor: it.checked ? 'var(--accent)' : 'transparent',
                           borderColor: it.checked ? 'var(--accent)' : 'var(--border-strong)',

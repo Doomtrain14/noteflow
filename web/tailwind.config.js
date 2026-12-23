@@ -17,6 +17,15 @@ export default {
         muted: 'var(--muted)',
         accent: 'var(--accent)',
       },
+      // Shared NoteFlow radius scale (matches Android NfRadius and iOS NFRadius).
+      borderRadius: {
+        xs: '4px',
+        sm: '6px',
+        md: '8px',
+        lg: '10px',
+        xl: '14px',
+        bar: '16px',
+      },
     },
   },
   plugins: [],

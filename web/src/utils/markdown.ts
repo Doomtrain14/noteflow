@@ -1,11 +1,29 @@
 import type { Block, ChecklistBlock, Note } from '../types';
 
+// Strips Markdown syntax so list excerpts read as plain prose.
+export function stripMarkdown(md: string): string {
+  return md
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s{0,3}>\s?/gm, '')
+    .replace(/^\s*[-*+]\s+\[[ xX]\]\s+/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^\s*\d+\.\s+/gm, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/(\*|_)(.*?)\1/g, '$2')
+    .replace(/~~(.*?)~~/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^-{3,}$/gm, '');
+}
+
 export function extractPlainText(blocks: Block[]): string {
   return blocks
     .map(b => {
       switch (b.type) {
         case 'text':
-          return b.content;
+          return stripMarkdown(b.content);
         case 'checklist':
           return b.items.map(i => i.text).join(' ');
         case 'bullet':

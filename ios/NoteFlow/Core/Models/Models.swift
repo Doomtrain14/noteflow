@@ -1,6 +1,34 @@
 import CryptoKit
 import Foundation
 
+private let markdownPatterns: [(pattern: String, template: String, multiline: Bool)] = [
+    (#"```[\s\S]*?```"#, " ", false),
+    (#"^\s{0,3}#{1,6}\s+"#, "", true),
+    (#"^\s{0,3}>\s?"#, "", true),
+    (#"^\s*[-*+]\s+\[[ xX]\]\s+"#, "", true),
+    (#"^\s*[-*+]\s+"#, "", true),
+    (#"^\s*\d+\.\s+"#, "", true),
+    (#"!\[([^\]]*)\]\([^)]*\)"#, "$1", false),
+    (#"\[([^\]]+)\]\([^)]*\)"#, "$1", false),
+    (#"(\*\*|__)(.*?)\1"#, "$2", false),
+    (#"(\*|_)(.*?)\1"#, "$2", false),
+    (#"~~(.*?)~~"#, "$1", false),
+    (#"`([^`]+)`"#, "$1", false),
+    (#"^-{3,}$"#, "", true),
+]
+
+// Patterns are constants; a failure here is a programming error.
+private let markdownRules: [(regex: NSRegularExpression, template: String)] = markdownPatterns.map { rule in
+    (try! NSRegularExpression(pattern: rule.pattern, options: rule.multiline ? [.anchorsMatchLines] : []), rule.template)
+}
+
+/// Same rules as the web client's stripMarkdown so excerpts read identically on every platform.
+func stripMarkdown(_ markdown: String) -> String {
+    markdownRules.reduce(markdown) { text, rule in
+        rule.regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: rule.template)
+    }
+}
+
 struct ChecklistItem: Codable, Identifiable, Equatable {
     let id: String
     var text: String
@@ -132,7 +160,7 @@ struct Note: Codable, Identifiable, Equatable {
     var plainTextSummary: String {
         blocks.compactMap { b -> String? in
             switch b.type {
-            case "text": return b.content
+            case "text": return b.content.map(stripMarkdown)
             case "checklist": return b.items?.map(\.text).joined(separator: " ")
             case "bullet": return b.bulletItems?.map(\.text).joined(separator: " ")
             case "code": return b.code

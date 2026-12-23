@@ -1,6 +1,5 @@
 @tailwind base;
 @tailwind components;
-@tailwind utilities;
 
 @font-face {
   font-family: 'Outfit';
@@ -12,8 +11,9 @@
 :root {
   color-scheme: light;
   --accent: #448AFF;
-  --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
-  --accent-ring: color-mix(in srgb, var(--accent) 32%, transparent);
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-ring: color-mix(in srgb, var(--accent) 30%, transparent);
+  --accent-strong: color-mix(in srgb, var(--accent) 86%, #000);
   --bg-canvas: #F6F7F9;
   --bg-surface: #FFFFFF;
   --bg-chrome: #FFFFFF;
@@ -23,15 +23,34 @@
   --border-subtle: rgba(15, 19, 26, 0.09);
   --border-strong: rgba(15, 19, 26, 0.15);
   --danger: #EA4335;
-  --glass-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.72), rgba(246, 249, 255, 0.62));
-  --glass-rim: rgba(255, 255, 255, 0.85);
-  --glass-outer: rgba(15, 19, 26, 0.10);
-  --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 1px rgba(15, 19, 26, 0.05);
-  --glass-shadow: 0 12px 32px -10px rgba(15, 19, 26, 0.18), 0 2px 8px rgba(15, 19, 26, 0.06);
+  --vault: #7C3AED;
+  --success: #10B981;
+  --warning: #F59E0B;
+
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-xl: 14px;
+  --r-bar: 16px;
+
+  --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --shadow-card: 0 1px 2px rgba(15, 19, 26, 0.04), 0 1px 1px rgba(15, 19, 26, 0.02);
+  --shadow-card-hover: 0 6px 18px -8px rgba(15, 19, 26, 0.16), 0 1px 2px rgba(15, 19, 26, 0.05);
+  --shadow-pop: 0 16px 40px -12px rgba(15, 19, 26, 0.28), 0 2px 8px rgba(15, 19, 26, 0.08);
+
+  --glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(246, 249, 255, 0.66));
+  --glass-rim: rgba(255, 255, 255, 0.9);
+  --glass-outer: rgba(15, 19, 26, 0.1);
+  --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(15, 19, 26, 0.04);
+  --glass-shadow: 0 14px 34px -12px rgba(15, 19, 26, 0.22), 0 2px 8px rgba(15, 19, 26, 0.06);
 }
 
 [data-theme='dark'] {
   color-scheme: dark;
+  --accent-strong: color-mix(in srgb, var(--accent) 82%, #000);
   --bg-canvas: #282C34;
   --bg-surface: #2C313A;
   --bg-chrome: #21252B;
@@ -41,11 +60,14 @@
   --border-subtle: rgba(171, 178, 191, 0.16);
   --border-strong: rgba(171, 178, 191, 0.26);
   --danger: #E06C75;
-  --glass-bg: linear-gradient(135deg, rgba(33, 37, 43, 0.72), rgba(22, 25, 30, 0.64));
-  --glass-rim: rgba(255, 255, 255, 0.22);
-  --glass-outer: rgba(0, 0, 0, 0.35);
-  --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 1px rgba(255, 255, 255, 0.06);
-  --glass-shadow: 0 16px 38px -10px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.25);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.18);
+  --shadow-card-hover: 0 8px 22px -10px rgba(0, 0, 0, 0.55), 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-pop: 0 18px 44px -12px rgba(0, 0, 0, 0.6), 0 2px 10px rgba(0, 0, 0, 0.3);
+  --glass-bg: linear-gradient(180deg, rgba(37, 41, 48, 0.76), rgba(26, 29, 35, 0.68));
+  --glass-rim: rgba(255, 255, 255, 0.16);
+  --glass-outer: rgba(0, 0, 0, 0.4);
+  --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -1px 0 rgba(255, 255, 255, 0.03);
+  --glass-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.6), 0 2px 10px rgba(0, 0, 0, 0.3);
 }
 
 * {
@@ -62,10 +84,26 @@ body,
   color: var(--ink);
   font-family: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 220ms ease, color 220ms ease;
 }
 
-/* Sanka frosted glass material matching Glass.kt (30px blur + vibrancy + specular rim + lens sheen) */
+button {
+  font: inherit;
+  color: inherit;
+}
+
+::selection {
+  background: var(--accent-ring);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ── Sanka frosted glass (30px blur, vibrancy, specular rim, lens sheen) ───────────── */
 .nf-glass {
+  position: relative;
   background: var(--bg-chrome);
   border: 1px solid var(--border-strong);
   box-shadow: var(--glass-sheen), var(--glass-shadow);
@@ -74,66 +112,557 @@ body,
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .nf-glass {
     background: var(--glass-bg);
-    -webkit-backdrop-filter: blur(28px) saturate(165%);
-    backdrop-filter: blur(28px) saturate(165%);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
+    backdrop-filter: blur(28px) saturate(170%);
     border: 1px solid var(--glass-rim);
     box-shadow: var(--glass-sheen), 0 0 0 0.5px var(--glass-outer), var(--glass-shadow);
   }
 }
 
+.nf-sheen::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28), transparent 55%);
+}
+
+[data-theme='dark'] .nf-sheen::before {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), transparent 55%);
+}
+
+/* ── Surfaces ───────────────────────────────────────────────────────────────────── */
 .nf-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 14px;
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease, box-shadow 180ms ease;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  transition: transform 200ms var(--ease-out), border-color 160ms ease, box-shadow 200ms ease, background-color 200ms ease;
 }
 
-.nf-card:hover {
+.nf-card-interactive {
+  cursor: pointer;
+}
+
+.nf-card-interactive:hover {
   border-color: var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
+  transform: translateY(-1px);
+}
+
+.nf-card-interactive:active {
+  transform: translateY(0) scale(0.995);
+}
+
+.nf-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* ── Buttons ────────────────────────────────────────────────────────────────────── */
+.nf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--r-md);
+  font-weight: 600;
+  white-space: nowrap;
+  user-select: none;
+  transition: transform 140ms var(--ease-out), filter 140ms ease, background-color 160ms ease, box-shadow 160ms ease,
+    opacity 160ms ease;
+}
+
+.nf-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.nf-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .nf-btn-primary {
-  background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 88%, #000));
+  background: linear-gradient(180deg, var(--accent), var(--accent-strong));
   color: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 30%, transparent);
-  transition: transform 140ms ease, filter 140ms ease;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 12px -4px var(--accent-ring);
 }
 
-.nf-btn-primary:hover {
-  filter: brightness(1.04);
-}
-
-.nf-btn-primary:active {
-  transform: scale(0.975);
+.nf-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.05);
 }
 
 .nf-btn-secondary {
   background: var(--bg-elevated);
   color: var(--ink);
   border: 1px solid var(--border-strong);
-  transition: transform 140ms ease, background-color 140ms ease;
 }
 
-.nf-btn-secondary:active {
-  transform: scale(0.975);
+.nf-btn-secondary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bg-elevated) 82%, var(--ink) 6%);
 }
 
+.nf-btn-danger {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+}
+
+.nf-btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+}
+
+.nf-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-md);
+  color: var(--muted);
+  transition: background-color 150ms ease, color 150ms ease, transform 140ms var(--ease-out);
+}
+
+.nf-icon-btn:hover {
+  background: var(--bg-elevated);
+  color: var(--ink);
+}
+
+.nf-icon-btn:active {
+  transform: scale(0.92);
+}
+
+.nf-icon-btn[data-active='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* ── Inputs ─────────────────────────────────────────────────────────────────────── */
 .nf-input {
   background: var(--bg-elevated);
   color: var(--ink);
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   outline: none;
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.nf-input::placeholder {
+  color: var(--muted);
+  opacity: 0.75;
 }
 
 .nf-input:focus {
   border-color: var(--accent);
+  background: var(--bg-surface);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-/* Markdown Preview Styles */
+/* ── Chips ──────────────────────────────────────────────────────────────────────── */
+.nf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--r-sm);
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--bg-elevated);
+  color: var(--muted);
+}
+
+.nf-chip-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* ── Switch (custom themed, less rounded) ──────────────────────────────────────── */
+.nf-switch {
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  transition: background-color 220ms ease, border-color 220ms ease;
+}
+
+.nf-switch[data-checked='true'] {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.nf-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 19, 26, 0.3);
+  transition: transform 320ms var(--ease-spring);
+}
+
+.nf-switch[data-checked='true'] .nf-switch-thumb {
+  transform: translateX(18px);
+}
+
+.nf-switch:active .nf-switch-thumb {
+  width: 22px;
+}
+
+.nf-switch[data-checked='true']:active .nf-switch-thumb {
+  transform: translateX(14px);
+}
+
+/* ── Checkbox ───────────────────────────────────────────────────────────────────── */
+.nf-checkbox {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-strong);
+  background: transparent;
+  color: #ffffff;
+  transition: background-color 160ms ease, border-color 160ms ease, transform 140ms var(--ease-out);
+}
+
+.nf-checkbox:active {
+  transform: scale(0.88);
+}
+
+.nf-checkbox[data-checked='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.nf-checkbox svg {
+  transform: scale(0.4);
+  opacity: 0;
+  transition: transform 260ms var(--ease-spring), opacity 120ms ease;
+}
+
+.nf-checkbox[data-checked='true'] svg {
+  transform: scale(1);
+  opacity: 1;
+}
+
+/* ── Segmented control ──────────────────────────────────────────────────────────── */
+.nf-segmented {
+  position: relative;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  padding: 3px;
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.nf-segmented-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  box-shadow: 0 1px 3px rgba(15, 19, 26, 0.14), 0 0 0 1px var(--border-subtle);
+  transition: transform 360ms var(--ease-spring);
+}
+
+[data-theme='dark'] .nf-segmented-thumb {
+  background: #3A414C;
+}
+
+.nf-segmented button {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: color 180ms ease;
+}
+
+.nf-segmented button[data-active='true'] {
+  color: var(--ink);
+}
+
+/* ── Select popover ─────────────────────────────────────────────────────────────── */
+.nf-popover {
+  position: absolute;
+  z-index: 60;
+  min-width: 100%;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: var(--r-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-pop);
+  transform-origin: top left;
+  animation: nf-pop-in 180ms var(--ease-out) both;
+}
+
+.nf-popover-option {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.nf-popover-option:hover,
+.nf-popover-option[data-highlighted='true'] {
+  background: var(--bg-elevated);
+}
+
+.nf-popover-option[data-selected='true'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ── Animated floating glass tab bar (phones) ──────────────────────────────────── */
+.nf-tabbar-wrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px max(10px, env(safe-area-inset-bottom));
+  pointer-events: none;
+  transition: transform 460ms var(--ease-spring), opacity 240ms ease;
+}
+
+.nf-tabbar-wrap[data-state='hidden'] {
+  transform: translateY(140%);
+  opacity: 0;
+}
+
+.nf-tabbar {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 560px;
+  height: 64px;
+  padding: 0 6px;
+  border-radius: var(--r-bar);
+  transform-origin: 50% 100%;
+  transition: transform 420ms var(--ease-spring), opacity 220ms ease;
+}
+
+.nf-tabbar-wrap[data-state='minimized'] .nf-tabbar {
+  transform: scale(0.42, 0.72) translateY(14px);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.nf-tabbar-mini {
+  position: absolute;
+  left: 50%;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 50px;
+  padding: 0 14px 0 7px;
+  border-radius: 14px;
+  color: var(--ink);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%) scale(0.7);
+  transform-origin: 50% 100%;
+  transition: transform 420ms var(--ease-spring), opacity 180ms ease;
+}
+
+.nf-tabbar-wrap[data-state='minimized'] .nf-tabbar-mini {
+  pointer-events: auto;
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
+  transition-delay: 60ms;
+}
+
+.nf-tabbar-indicator {
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 6px;
+  padding: 0 3px;
+  transition: transform 460ms var(--ease-spring);
+}
+
+.nf-tabbar-indicator > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-lg);
+  background: var(--accent-soft);
+  animation: nf-stretch 460ms var(--ease-out);
+}
+
+.nf-tab-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: var(--r-lg);
+  color: var(--muted);
+  transition: color 200ms ease, transform 140ms var(--ease-out);
+}
+
+.nf-tab-btn:active {
+  transform: scale(0.9);
+}
+
+.nf-tab-btn[data-active='true'] {
+  color: var(--accent);
+}
+
+.nf-tab-icon {
+  transition: transform 360ms var(--ease-spring);
+}
+
+.nf-tab-btn[data-active='true'] .nf-tab-icon {
+  transform: scale(1.1);
+  animation: nf-icon-pop 520ms var(--ease-spring);
+}
+
+/* Desktop rail with sliding indicator */
+.nf-rail-indicator {
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  top: 0;
+  height: 58px;
+  border-radius: var(--r-lg);
+  background: var(--accent-soft);
+  transition: transform 460ms var(--ease-spring);
+}
+
+/* Floating quick-add button */
+.nf-fab {
+  position: fixed;
+  right: 18px;
+  z-index: 35;
+  width: 54px;
+  height: 54px;
+  border-radius: var(--r-xl);
+  transition: bottom 420ms var(--ease-spring), transform 360ms var(--ease-spring), opacity 200ms ease;
+}
+
+.nf-fab[data-hidden='true'] {
+  transform: scale(0.4);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ── Motion ─────────────────────────────────────────────────────────────────────── */
+@keyframes nf-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nf-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nf-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nf-slide-in {
+  from {
+    opacity: 0.4;
+    transform: translateX(24%);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nf-stretch {
+  0% {
+    transform: scaleX(1);
+  }
+  35% {
+    transform: scaleX(1.22) scaleY(0.9);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes nf-icon-pop {
+  0% {
+    transform: scale(0.8);
+  }
+  55% {
+    transform: scale(1.24);
+  }
+  100% {
+    transform: scale(1.1);
+  }
+}
+
+.nf-view-in {
+  animation: nf-view-in 320ms var(--ease-out) both;
+}
+
+.nf-rise-in {
+  animation: nf-rise-in 380ms var(--ease-spring) both;
+}
+
+@media (max-width: 767px) {
+  .nf-editor-in {
+    animation: nf-slide-in 340ms var(--ease-out) both;
+  }
+}
+
+/* ── Markdown preview ───────────────────────────────────────────────────────────── */
 .nf-md-h1 { font-size: 1.5rem; font-weight: 700; margin: 0.5rem 0 0.35rem; letter-spacing: -0.025em; }
 .nf-md-h2 { font-size: 1.25rem; font-weight: 700; margin: 0.5rem 0 0.3rem; letter-spacing: -0.02em; }
 .nf-md-h3 { font-size: 1.05rem; font-weight: 600; margin: 0.45rem 0 0.25rem; }
@@ -145,7 +674,7 @@ body,
   padding: 0.35rem 0.85rem;
   margin: 0.45rem 0;
   background: var(--accent-soft);
-  border-radius: 0 10px 10px 0;
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
   color: var(--muted);
 }
 .nf-inline-code {
@@ -153,15 +682,33 @@ body,
   font-size: 0.88em;
   background: var(--bg-elevated);
   padding: 0.1rem 0.35rem;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
 }
 .nf-md-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .nf-md-hr { border: 0; border-top: 1px solid var(--border-subtle); margin: 0.85rem 0; }
 
-/* Custom subtle scrollbars */
-::-webkit-scrollbar { width: 6px; height: 6px; }
+/* Themed scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}
 
 @media (prefers-reduced-transparency: reduce) {
   .nf-glass {
@@ -170,3 +717,13 @@ body,
     background: var(--bg-chrome);
   }
 }
+
+.nf-no-scrollbar {
+  scrollbar-width: none;
+}
+.nf-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Utilities last so Tailwind classes can override the component classes above. */
+@tailwind utilities;

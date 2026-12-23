@@ -43,3 +43,6 @@ dist-ios/
 # Logs
 *.log
 npm-debug.log*
+
+# Local browser-automation artifacts
+.playwright-mcp/

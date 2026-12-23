@@ -45,6 +45,17 @@ class NoteFlowCoreTest {
     }
 
     @Test
+    fun summaryStripsMarkdownLikeTheWebClient() {
+        val note = Note(
+            id = "n2",
+            userId = "u1",
+            title = "Release",
+            blocks = listOf(NoteBlock(id = "b1", type = "text", content = "## Ship it\n> Polish **iOS** and [docs](https://x.y) with `code`\n- [x] done"))
+        )
+        assertEquals("Ship it Polish iOS and docs with code done", note.plainTextSummary())
+    }
+
+    @Test
     fun serverUrlNormalizationAddsSchemeAndStripsTrailingSlash() {
         assertEquals("https://notes.example.com", LocalStore.normalizeServerUrl("notes.example.com/"))
         assertEquals("http://10.0.0.2:8090", LocalStore.normalizeServerUrl("http://10.0.0.2:8090///"))

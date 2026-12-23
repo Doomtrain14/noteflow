@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { CheckCircle2, Eye, EyeOff, Loader2, Moon, Server, Sun } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Eye, EyeOff, Loader2, Moon, Server, Sun } from 'lucide-react';
+import { Segmented } from '../components/Controls';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 
@@ -37,11 +38,8 @@ export function AuthScreen() {
     setError('');
     setBusy(true);
     try {
-      if (mode === 'login') {
-        await login(identifier, password);
-      } else {
-        await register(username, email, password);
-      }
+      if (mode === 'login') await login(identifier, password);
+      else await register(username, email, password);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
     } finally {
@@ -51,13 +49,12 @@ export function AuthScreen() {
 
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-canvas px-4 py-10">
-      {/* Subtle Sanka-style ambient accent glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 opacity-60"
+        className="pointer-events-none fixed inset-0"
         style={{
           background:
-            'radial-gradient(circle at 20% 18%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 45%), radial-gradient(circle at 82% 78%, rgba(13, 148, 136, 0.14), transparent 48%)',
+            'radial-gradient(circle at 18% 14%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 42%), radial-gradient(circle at 84% 82%, rgba(20, 184, 166, 0.16), transparent 46%)',
         }}
       />
 
@@ -65,56 +62,48 @@ export function AuthScreen() {
         type="button"
         onClick={() => setThemeMode(resolvedDark ? 'light' : 'dark')}
         aria-label="Toggle theme"
-        className="nf-glass fixed right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full text-ink"
+        className="nf-glass nf-icon-btn fixed right-4 top-4 z-10 h-10 w-10 rounded-lg text-ink"
       >
         {resolvedDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
       </button>
 
-      <div className="nf-glass relative z-10 w-full max-w-[420px] rounded-[28px] p-7 sm:p-8">
+      <div className="nf-glass nf-sheen nf-rise-in relative z-10 w-full max-w-[400px] rounded-xl p-7">
         <div className="flex flex-col items-center text-center">
-          <img
-            src="/noteflow-icon.svg"
-            alt="NoteFlow"
-            className="h-[80px] w-[80px] rounded-[22px] shadow-md"
-          />
+          <img src="/noteflow-icon.svg" alt="NoteFlow" className="h-[76px] w-[76px] drop-shadow-md" />
           <h1 className="mt-4 text-[26px] font-bold tracking-[-0.03em] text-ink">NoteFlow</h1>
           <p className="mt-1 text-sm text-muted">Fast, private notes synced across iOS, Android &amp; Web.</p>
 
-          {/* Interactive server pill (Sanka pattern) */}
           <button
             type="button"
             onClick={() => {
               setServerDraft(serverUrl);
               setEditingServer(s => !s);
             }}
-            className="mt-3.5 inline-flex items-center gap-1.5 rounded-full bg-elevated px-3.5 py-1.5 text-xs font-semibold text-muted hover:text-ink"
+            className="nf-chip mt-4 h-7 px-2.5 text-xs transition-colors hover:text-ink"
           >
             <Server className="h-3.5 w-3.5 text-accent" />
-            <span>{serverUrl === '/' ? 'This Server (Default)' : serverUrl}</span>
+            <span className="max-w-[220px] truncate">{serverUrl === '/' ? 'This server (default)' : serverUrl}</span>
+            <ChevronDown className="h-3.5 w-3.5 transition-transform" style={{ transform: editingServer ? 'rotate(180deg)' : 'none' }} />
           </button>
         </div>
 
         {editingServer && (
-          <form onSubmit={e => void handleSaveServer(e)} className="mt-4 space-y-2 rounded-[16px] bg-elevated p-3">
-            <label className="block text-xs font-semibold text-muted">PocketBase Server URL</label>
+          <form onSubmit={e => void handleSaveServer(e)} className="nf-view-in mt-4 space-y-2 rounded-lg bg-elevated p-3">
+            <label className="block text-xs font-semibold text-muted">PocketBase server URL</label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={serverDraft}
                 onChange={e => setServerDraft(e.target.value)}
                 placeholder="https://notes.yourdomain.com or /"
-                className="nf-input h-10 flex-1 bg-surface px-3 text-xs"
+                className="nf-input h-9 flex-1 bg-surface px-3 text-xs"
               />
-              <button
-                type="submit"
-                disabled={busy}
-                className="nf-btn-primary rounded-[10px] px-3.5 text-xs font-semibold"
-              >
+              <button type="submit" disabled={busy} className="nf-btn nf-btn-primary h-9 px-3.5 text-xs">
                 Save
               </button>
             </div>
             {serverStatus && (
-              <p className={`flex items-center gap-1 text-xs font-medium ${serverStatus.ok ? 'text-[#10B981]' : 'text-[#EA4335]'}`}>
+              <p className="flex items-center gap-1 text-xs font-medium" style={{ color: serverStatus.ok ? 'var(--success)' : 'var(--danger)' }}>
                 {serverStatus.ok && <CheckCircle2 className="h-3.5 w-3.5" />}
                 {serverStatus.message}
               </p>
@@ -122,37 +111,24 @@ export function AuthScreen() {
           </form>
         )}
 
-        <div className="mt-6 grid grid-cols-2 rounded-[12px] bg-elevated p-1 text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => {
-              setMode('login');
-              setError('');
-            }}
-            className={`rounded-[9px] py-2 transition-colors ${
-              mode === 'login' ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'
-            }`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('register');
-              setError('');
-            }}
-            className={`rounded-[9px] py-2 transition-colors ${
-              mode === 'register' ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'
-            }`}
-          >
-            Create Account
-          </button>
-        </div>
+        <Segmented
+          ariaLabel="Authentication mode"
+          className="mt-6"
+          value={mode}
+          onChange={v => {
+            setMode(v);
+            setError('');
+          }}
+          options={[
+            { value: 'login', label: 'Sign in' },
+            { value: 'register', label: 'Create account' },
+          ]}
+        />
 
-        <form onSubmit={e => void handleSubmit(e)} className="mt-5 space-y-3.5">
+        <form key={mode} onSubmit={e => void handleSubmit(e)} className="nf-view-in mt-5 space-y-3.5">
           {mode === 'login' ? (
             <div>
-              <label className="mb-1 block text-xs font-semibold text-muted">Email or Username</label>
+              <label className="mb-1 block text-xs font-semibold text-muted">Email or username</label>
               <input
                 type="text"
                 required
@@ -208,7 +184,7 @@ export function AuthScreen() {
                 type="button"
                 onClick={() => setShowPass(s => !s)}
                 aria-label={showPass ? 'Hide password' : 'Show password'}
-                className="absolute right-2 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:text-ink"
+                className="nf-icon-btn absolute right-1.5 top-1/2 h-8 w-8 -translate-y-1/2"
               >
                 {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -216,16 +192,17 @@ export function AuthScreen() {
           </div>
 
           {error && (
-            <p className="rounded-[10px] bg-[#EA4335]/12 px-3 py-2 text-xs font-semibold text-[#EA4335]">{error}</p>
+            <p
+              className="nf-view-in rounded-md px-3 py-2 text-xs font-semibold"
+              style={{ background: 'color-mix(in srgb, var(--danger) 12%, transparent)', color: 'var(--danger)' }}
+            >
+              {error}
+            </p>
           )}
 
-          <button
-            type="submit"
-            disabled={busy}
-            className="nf-btn-primary mt-1 flex h-11 w-full items-center justify-center gap-2 rounded-[12px] text-sm font-semibold disabled:opacity-60"
-          >
+          <button type="submit" disabled={busy} className="nf-btn nf-btn-primary mt-1 h-11 w-full text-sm">
             {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-            {mode === 'login' ? 'Sign In' : 'Create Account'}
+            {mode === 'login' ? 'Sign in' : 'Create account'}
           </button>
         </form>
 

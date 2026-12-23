@@ -1,0 +1,12 @@
+{
+  "name": "noteflow-tools",
+  "private": true,
+  "description": "Repository tooling (icon generation). App code lives in web/, android/ and ios/.",
+  "type": "module",
+  "scripts": {
+    "icons": "node scripts/generate-icons.mjs"
+  },
+  "devDependencies": {
+    "sharp": "^0.34.5"
+  }
+}

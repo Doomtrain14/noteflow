@@ -39,6 +39,7 @@ let NOTEFLOW_ACCENT_PRESETS: [NoteFlowAccentPreset] = [
 enum NoteFlowHaptics {
     @MainActor static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
     @MainActor static func tick() { UISelectionFeedbackGenerator().selectionChanged() }
+    @MainActor static func error() { UINotificationFeedbackGenerator().notificationOccurred(.error) }
 }
 
 extension Font {
@@ -156,16 +157,6 @@ extension View {
                 .background(.ultraThinMaterial, in: shape)
                 .overlay(shape.stroke(NoteFlowColors.borderSubtle, lineWidth: 1))
                 .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
-        }
-    }
-
-    /// Sanka-style floating glass tab bar: minimizes while scrolling down, restores on scroll up (iOS 26+).
-    @ViewBuilder
-    func noteflowTabBarMinimizeOnScroll() -> some View {
-        if #available(iOS 26.0, *) {
-            self.tabBarMinimizeBehavior(.onScrollDown)
-        } else {
-            self
         }
     }
 }

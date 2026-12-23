@@ -15,7 +15,10 @@ final class NoteFlowViewModel: ObservableObject {
     @Published var serverURL: String
     @Published var themeMode: NoteFlowThemeMode
     @Published var accentHex: String
-    @Published var activeTab: NoteFlowTab = .notes
+    @Published var activeTab: NoteFlowTab = .notes {
+        didSet { if activeTab != oldValue { tabBarMinimized = false } }
+    }
+    @Published var tabBarMinimized: Bool = false
     @Published var notes: [Note] = []
     @Published var sections: [NoteSection] = []
     @Published var activeNoteId: String?
@@ -56,6 +59,10 @@ final class NoteFlowViewModel: ObservableObject {
     var hasPinCode: Bool { PinHasher.pinLength(record: user?.notesPin) != nil }
     var pinCodeLength: Int? { PinHasher.pinLength(record: user?.notesPin) }
     var activeNote: Note? { notes.first { $0.id == activeNoteId } }
+
+    func setTabBarMinimized(_ minimized: Bool) {
+        if tabBarMinimized != minimized { tabBarMinimized = minimized }
+    }
 
     var allTags: [(tag: String, count: Int)] {
         var counts: [String: Int] = [:]

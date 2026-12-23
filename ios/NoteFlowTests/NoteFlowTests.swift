@@ -58,4 +58,24 @@ final class NoteFlowTests: XCTestCase {
         XCTAssertEqual(LocalStore.normalizeServerURL("notes.example.com/"), "https://notes.example.com")
         XCTAssertEqual(LocalStore.normalizeServerURL("http://192.168.1.5:8090///"), "http://192.168.1.5:8090")
     }
+
+    func testSummaryStripsMarkdownLikeTheWebClient() {
+        let note = Note(
+            id: "n2",
+            userId: "u1",
+            title: "Release",
+            blocks: [NoteBlock(id: "1", type: "text", content: "## Ship it\n> Polish **iOS** and [docs](https://x.y) with `code`\n- [x] done")],
+            tags: [],
+            color: "default",
+            isPinned: false,
+            isLocked: false,
+            sectionId: nil,
+            shareToken: nil,
+            shareCanEdit: false,
+            deletedAt: nil,
+            createdAt: "",
+            updatedAt: ""
+        )
+        XCTAssertEqual(note.plainTextSummary, "Ship it Polish iOS and docs with code done")
+    }
 }

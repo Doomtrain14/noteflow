@@ -48,6 +48,11 @@ describe('Markdown and block helpers', () => {
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;');
   });
+
+  it('strips markdown syntax from list excerpts', () => {
+    const blocks: Block[] = [{ id: '1', type: 'text', content: '## Ship it\n> Polish **iOS** and `web`\n- [x] done' }];
+    expect(extractPlainText(blocks)).toBe('Ship it Polish iOS and web done');
+  });
 });
 
 describe('Server URL normalization', () => {

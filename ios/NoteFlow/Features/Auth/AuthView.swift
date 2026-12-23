@@ -9,26 +9,35 @@ struct AuthView: View {
     @State private var password = ""
     @State private var showServerEditor = false
     @State private var serverDraft = ""
+    @State private var appeared = false
+
+    @Environment(\.nfAccent) private var accent
+
+    private var canSubmit: Bool {
+        guard password.count >= 6, !vm.isLoading else { return false }
+        if isRegister {
+            return !username.trimmingCharacters(in: .whitespaces).isEmpty && email.contains("@")
+        }
+        return !identifier.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
     var body: some View {
-        let accent = Color(hex: vm.accentHex)
         ScrollView {
             VStack(spacing: 18) {
-                Spacer(minLength: 36)
+                Spacer(minLength: 40)
 
-                ZStack {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(LinearGradient(colors: [accent, Color(hex: "#0D9488")], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 84, height: 84)
-                        .shadow(color: accent.opacity(0.28), radius: 12, y: 6)
-                    Image(systemName: "note.text")
-                        .font(.system(size: 38, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+                Image("AppLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 88, height: 88)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .shadow(color: accent.opacity(0.30), radius: 16, y: 8)
+                    .scaleEffect(appeared ? 1 : 0.85)
+                    .opacity(appeared ? 1 : 0)
 
                 VStack(spacing: 6) {
                     Text("NoteFlow")
-                        .font(.noteflow(28, weight: .bold))
+                        .font(.noteflow(30, weight: .bold))
                         .foregroundStyle(NoteFlowColors.ink)
                     Text("Fast, private notes synced across iOS, Android & Web.")
                         .font(.noteflow(14))
@@ -36,110 +45,73 @@ struct AuthView: View {
                         .multilineTextAlignment(.center)
                 }
 
-                Button {
-                    serverDraft = vm.serverURL
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        showServerEditor.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "server.rack")
-                            .foregroundStyle(accent)
-                        Text(vm.serverURL)
-                            .lineLimit(1)
-                    }
-                    .font(.noteflow(12, weight: .semibold))
-                    .foregroundStyle(NoteFlowColors.muted)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(NoteFlowColors.bgElevated, in: Capsule())
-                }
+                serverChip
 
                 if showServerEditor {
                     HStack(spacing: 8) {
-                        TextField("https://notes.yourdomain.com", text: $serverDraft)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .padding(12)
-                            .background(NoteFlowColors.bgSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        Button("Save") {
-                            Task {
-                                await vm.updateServerURL(serverDraft)
-                                showServerEditor = false
-                            }
+                        NFTextField(placeholder: "https://notes.yourdomain.com", text: $serverDraft, keyboard: .URL, height: 42, fontSize: 14) {
+                            saveServer()
                         }
-                        .font(.noteflow(13, weight: .semibold))
-                        .padding(.horizontal, 14)
-                        .frame(height: 44)
-                        .background(accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .foregroundStyle(.white)
+                        Button("Save", action: saveServer)
+                            .buttonStyle(NFButtonStyle(kind: .primary, height: 42))
                     }
-                    .padding(12)
-                    .background(NoteFlowColors.bgElevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(10)
+                    .background(NoteFlowColors.bgElevated.opacity(0.6), in: RoundedRectangle(cornerRadius: NFRadius.lg, style: .continuous))
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 VStack(spacing: 14) {
-                    Picker("Auth Mode", selection: $isRegister) {
-                        Text("Sign In").tag(false)
-                        Text("Create Account").tag(true)
-                    }
-                    .pickerStyle(.segmented)
+                    NFSegmented(options: [(false, "Sign in"), (true, "Create account")], selection: $isRegister)
 
-                    if !isRegister {
-                        TextField("Email or Username", text: $identifier)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .padding(13)
-                            .background(NoteFlowColors.bgElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    if isRegister {
+                        VStack(spacing: 6) {
+                            NFFieldLabel(text: "Username")
+                            NFTextField(placeholder: "yourname", text: $username, systemImage: "person")
+                        }
+                        VStack(spacing: 6) {
+                            NFFieldLabel(text: "Email")
+                            NFTextField(placeholder: "you@example.com", text: $email, systemImage: "envelope", keyboard: .emailAddress)
+                        }
                     } else {
-                        TextField("Username", text: $username)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .padding(13)
-                            .background(NoteFlowColors.bgElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        TextField("Email", text: $email)
-                            .textInputAutocapitalization(.never)
-                            .keyboardType(.emailAddress)
-                            .autocorrectionDisabled()
-                            .padding(13)
-                            .background(NoteFlowColors.bgElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        VStack(spacing: 6) {
+                            NFFieldLabel(text: "Email or username")
+                            NFTextField(placeholder: "you@example.com or username", text: $identifier, systemImage: "person")
+                        }
                     }
 
-                    SecureField("Password", text: $password)
-                        .padding(13)
-                        .background(NoteFlowColors.bgElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    VStack(spacing: 6) {
+                        NFFieldLabel(text: "Password")
+                        NFTextField(placeholder: "At least 6 characters", text: $password, systemImage: "lock", secure: true) {
+                            submit()
+                        }
+                    }
 
                     if let err = vm.errorMessage {
-                        Text(err)
-                            .font(.noteflow(12, weight: .semibold))
-                            .foregroundStyle(NoteFlowColors.dangerRed)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                            Text(err)
+                        }
+                        .font(.noteflow(12.5, weight: .semibold))
+                        .foregroundStyle(NoteFlowColors.dangerRed)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .transition(.opacity)
                     }
 
-                    Button {
-                        Task {
-                            if isRegister {
-                                await vm.register(username: username, email: email, password: password)
-                            } else {
-                                await vm.login(identifier: identifier, password: password)
+                    Button(action: submit) {
+                        HStack(spacing: 8) {
+                            if vm.isLoading {
+                                ProgressView().tint(.white)
                             }
+                            Text(isRegister ? "Create account" : "Sign in")
                         }
-                    } label: {
-                        HStack {
-                            if vm.isLoading { ProgressView().tint(.white) }
-                            Text(isRegister ? "Create Account" : "Sign In")
-                                .font(.noteflow(15, weight: .semibold))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                        .background(accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .foregroundStyle(.white)
                     }
-                    .disabled(vm.isLoading || password.count < 6)
+                    .buttonStyle(NFButtonStyle(kind: .primary, height: 48, fullWidth: true, fontSize: 15.5))
+                    .disabled(!canSubmit)
                 }
                 .padding(20)
-                .background(NoteFlowColors.bgSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(NoteFlowColors.borderSubtle, lineWidth: 1))
+                .nfCard()
+                .shadow(color: .black.opacity(0.06), radius: 18, y: 8)
+                .animation(.spring(response: 0.36, dampingFraction: 0.85), value: isRegister)
 
                 let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
                 Text("NoteFlow v\(ver)")
@@ -147,9 +119,66 @@ struct AuthView: View {
                     .foregroundStyle(NoteFlowColors.muted)
             }
             .padding(.horizontal, 24)
+            .padding(.bottom, 32)
             .frame(maxWidth: 440)
             .frame(maxWidth: .infinity)
+            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: showServerEditor)
         }
-        .background(NoteFlowColors.bgCanvas.ignoresSafeArea())
+        .scrollDismissesKeyboard(.interactively)
+        .background {
+            ZStack {
+                NoteFlowColors.bgCanvas
+                RadialGradient(colors: [accent.opacity(0.18), .clear], center: .topLeading, startRadius: 0, endRadius: 420)
+                RadialGradient(colors: [Color(hex: "#0D9488").opacity(0.14), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 460)
+            }
+            .ignoresSafeArea()
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.6, dampingFraction: 0.7)) { appeared = true }
+        }
+    }
+
+    private var serverChip: some View {
+        let shape = RoundedRectangle(cornerRadius: NFRadius.md, style: .continuous)
+        return Button {
+            serverDraft = vm.serverURL
+            showServerEditor.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "server.rack")
+                    .foregroundStyle(accent)
+                Text(vm.serverURL)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .rotationEffect(.degrees(showServerEditor ? 180 : 0))
+            }
+            .font(.noteflow(12.5, weight: .semibold))
+            .foregroundStyle(NoteFlowColors.muted)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(NoteFlowColors.bgSurface.opacity(0.8), in: shape)
+            .overlay(shape.strokeBorder(NoteFlowColors.borderStrong, lineWidth: 1))
+        }
+        .buttonStyle(NFPressStyle(scale: 0.96))
+        .accessibilityLabel("Server \(vm.serverURL)")
+    }
+
+    private func saveServer() {
+        Task {
+            await vm.updateServerURL(serverDraft)
+            showServerEditor = false
+        }
+    }
+
+    private func submit() {
+        guard canSubmit else { return }
+        Task {
+            if isRegister {
+                await vm.register(username: username, email: email, password: password)
+            } else {
+                await vm.login(identifier: identifier, password: password)
+            }
+        }
     }
 }
