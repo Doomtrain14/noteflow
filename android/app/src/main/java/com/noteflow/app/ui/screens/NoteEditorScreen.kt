@@ -1,14 +1,23 @@
 package com.noteflow.app.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -40,8 +49,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -53,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.noteflow.app.data.*
 import com.noteflow.app.ui.NoteFlowUiState
 import com.noteflow.app.ui.NoteFlowViewModel
@@ -60,6 +72,7 @@ import com.noteflow.app.ui.components.*
 import com.noteflow.app.ui.theme.NoteFlowColors
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
+import kotlinx.coroutines.delay
 import java.util.UUID
 
 private val CODE_LANGUAGES = listOf("plaintext", "typescript", "javascript", "python", "swift", "kotlin", "go", "sql", "bash", "json", "html", "css")
@@ -75,7 +88,8 @@ fun NoteEditorScreen(
     onRequestUnlock: () -> Unit,
     onRequestPinSetup: (() -> Unit) -> Unit,
     onPickPhoto: (String) -> Unit,
-    onPickFile: (String) -> Unit
+    onPickFile: (String) -> Unit,
+    onOpenPhotos: (List<ViewerPhoto>, Int) -> Unit = { _, _ -> }
 ) {
     val scheme = MaterialTheme.colorScheme
 
@@ -116,6 +130,10 @@ fun NoteEditorScreen(
     }
     var tagInput by remember(note.id) { mutableStateOf("") }
     var showColorRow by remember(note.id) { mutableStateOf(false) }
+    // Blocks present when the editor opened appear instantly; later ones expand in.
+    val initialBlockIds = remember(note.id) { blocks.map { it.id }.toSet() }
+    // Removed blocks stay on screen (at their old position) while they collapse away.
+    val exitingBlocks = remember(note.id) { mutableStateListOf<Pair<Int, NoteBlock>>() }
 
     LaunchedEffect(note.blocks.size) {
         if (note.blocks.size > blocks.size) blocks = note.blocks
@@ -158,15 +176,21 @@ fun NoteEditorScreen(
                         NfIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack, tint = ink)
                         Spacer(Modifier.width(2.dp))
                     }
-                    NfChip(
-                        text = when {
+                    AnimatedContent(
+                        targetState = when {
                             state.isOffline -> if (state.pendingOpsCount > 0) "Offline · ${state.pendingOpsCount}" else "Offline"
                             state.isSyncing -> "Syncing…"
                             else -> "Saved"
                         },
-                        icon = if (state.isOffline) Icons.Rounded.CloudOff else Icons.Rounded.CloudDone,
-                        tint = if (state.isOffline) Color(0xFFF59E0B) else null
-                    )
+                        transitionSpec = { fadeIn(NfMotion.quick()) togetherWith fadeOut(NfMotion.quick()) using SizeTransform(clip = false) },
+                        label = "editorSyncPill"
+                    ) { label ->
+                        NfChip(
+                            text = label,
+                            icon = if (state.isOffline) Icons.Rounded.CloudOff else Icons.Rounded.CloudDone,
+                            tint = if (state.isOffline) Color(0xFFF59E0B) else null
+                        )
+                    }
                     Spacer(Modifier.weight(1f))
                     NfIconButton(
                         icon = Icons.Rounded.PushPin,
@@ -305,29 +329,64 @@ fun NoteEditorScreen(
                     }
                 }
 
-                blocks.forEach { block ->
-                    key(block.id) {
-                        EditorBlock(
-                            block = block,
-                            ink = ink,
-                            resolveUrl = vm.api::resolveFileUrl,
-                            onChange = { updated, immediate ->
-                                commit(nextBlocks = blocks.map { if (it.id == block.id) updated else it }, debounce = !immediate)
-                            },
-                            onRemove = {
-                                val next = blocks.filterNot { it.id == block.id }
-                                commit(nextBlocks = next.ifEmpty { listOf(NoteBlock(id = UUID.randomUUID().toString(), type = "text", content = "")) }, debounce = false)
+                Column {
+                    val shown = if (exitingBlocks.isEmpty()) {
+                        blocks
+                    } else {
+                        blocks.toMutableList().also { list ->
+                            exitingBlocks.sortedBy { it.first }.forEach { (index, ghost) ->
+                                if (list.none { it.id == ghost.id }) list.add(index.coerceIn(0, list.size), ghost)
                             }
-                        )
+                        }
+                    }
+                    shown.forEach { block ->
+                        key(block.id) {
+                            val removing = exitingBlocks.any { it.second.id == block.id }
+                            AnimatedBlock(
+                                animateEnter = block.id !in initialBlockIds,
+                                visible = !removing,
+                                onExited = { exitingBlocks.removeAll { it.second.id == block.id } }
+                            ) {
+                                EditorBlock(
+                                    block = block,
+                                    ink = ink,
+                                    resolveUrl = vm.api::resolveFileUrl,
+                                    onChange = { updated, immediate ->
+                                        commit(nextBlocks = blocks.map { if (it.id == block.id) updated else it }, debounce = !immediate)
+                                    },
+                                    onRemove = {
+                                        val index = blocks.indexOfFirst { it.id == block.id }
+                                        if (index >= 0) {
+                                            val next = blocks.filterNot { it.id == block.id }
+                                            if (next.isNotEmpty()) exitingBlocks.add(index to block)
+                                            commit(nextBlocks = next.ifEmpty { listOf(NoteBlock(id = UUID.randomUUID().toString(), type = "text", content = "")) }, debounce = false)
+                                        }
+                                    },
+                                    onOpenPhoto = {
+                                        val photos = photoViewerItems(blocks, vm.api::resolveFileUrl)
+                                        onOpenPhotos(photos, photoViewerStartIndex(photos, block.id))
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Floating glass block/format bar (matches web and iOS)
+        // Floating glass block/format bar (matches web and iOS); slides up and fades in with the editor.
+        val formatBarIn = remember(note.id) { Animatable(0f) }
+        LaunchedEffect(note.id) {
+            delay(80)
+            formatBarIn.animateTo(1f, NfMotion.snappy())
+        }
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .graphicsLayer {
+                    alpha = formatBarIn.value.coerceIn(0f, 1f)
+                    translationY = (1f - formatBarIn.value) * 24.dp.toPx()
+                }
                 .navigationBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .noteflowGlass(editorHaze, RoundedCornerShape(22.dp), darkTheme)
@@ -367,6 +426,74 @@ fun NoteEditorScreen(
             NfIconButton(icon = Icons.Rounded.Image, contentDescription = "Add photo", tint = primary, onClick = { onPickPhoto(note.id) })
             NfIconButton(icon = Icons.Rounded.AttachFile, contentDescription = "Add file", tint = primary, onClick = { onPickFile(note.id) })
         }
+    }
+}
+
+/** One checklist row: the checkbox pops (1 → 1.18 → 1) when toggled and the text fades to muted with a strike-through. */
+@Composable
+private fun ChecklistRow(
+    item: ChecklistItem,
+    ink: Color,
+    onCheckedChange: (Boolean) -> Unit,
+    onTextChange: (String) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val pop = remember { Animatable(1f) }
+    var lastChecked by remember { mutableStateOf(item.checked) }
+    LaunchedEffect(item.checked) {
+        if (item.checked != lastChecked) {
+            lastChecked = item.checked
+            pop.animateTo(1.18f, tween(90, easing = FastOutSlowInEasing))
+            pop.animateTo(1f, tween(130, easing = FastOutSlowInEasing))
+        }
+    }
+    val textColor by animateColorAsState(if (item.checked) scheme.onSurfaceVariant else ink, NfMotion.quick(), label = "checklistText")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(
+            checked = item.checked,
+            onCheckedChange = onCheckedChange,
+            colors = CheckboxDefaults.colors(checkedColor = scheme.primary, uncheckedColor = scheme.onSurfaceVariant),
+            modifier = Modifier.graphicsLayer {
+                scaleX = pop.value
+                scaleY = pop.value
+            }
+        )
+        Spacer(Modifier.width(4.dp))
+        BasicTextField(
+            value = item.text,
+            onValueChange = onTextChange,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                color = textColor,
+                textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None
+            ),
+            cursorBrush = SolidColor(scheme.primary),
+            decorationBox = { inner ->
+                if (item.text.isEmpty()) Text("To-do item…", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
+                inner()
+            },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+/** Editor block wrapper: new blocks expand + fade in, removed blocks collapse + fade out before [onExited]. */
+@Composable
+private fun AnimatedBlock(
+    animateEnter: Boolean,
+    visible: Boolean,
+    onExited: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val state = remember { MutableTransitionState(!animateEnter) }
+    state.targetState = visible
+    val exited = state.isIdle && !state.currentState && !state.targetState
+    LaunchedEffect(exited) { if (exited) onExited() }
+    AnimatedVisibility(
+        visibleState = state,
+        enter = expandVertically(tween(200, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) + fadeIn(tween(200)),
+        exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top) + fadeOut(tween(160))
+    ) {
+        Box(Modifier.padding(bottom = 12.dp)) { content() }
     }
 }
 
@@ -452,7 +579,8 @@ private fun EditorBlock(
     ink: Color,
     resolveUrl: (String?) -> String,
     onChange: (NoteBlock, Boolean) -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    onOpenPhoto: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val primary = scheme.primary
@@ -474,6 +602,7 @@ private fun EditorBlock(
         "checklist" -> {
             val items = block.items.orEmpty()
             val done = items.count { it.checked }
+            val initialItemIds = remember(block.id) { items.map { it.id }.toSet() }
             NfCard(modifier = Modifier.fillMaxWidth().animateContentSize(), padding = 12.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     BlockHeader(Icons.Rounded.CheckBox, "Checklist · $done/${items.size}", onRemove) {
@@ -486,29 +615,22 @@ private fun EditorBlock(
                     NfProgressBar(fraction = if (items.isEmpty()) 0f else done.toFloat() / items.size, modifier = Modifier.padding(bottom = 4.dp))
                     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
                         items.forEach { item ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = item.checked,
-                                    onCheckedChange = { checked ->
-                                        onChange(block.copy(items = items.map { if (it.id == item.id) it.copy(checked = checked) else it }), true)
-                                    },
-                                    colors = CheckboxDefaults.colors(checkedColor = primary, uncheckedColor = scheme.onSurfaceVariant)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                BasicTextField(
-                                    value = item.text,
-                                    onValueChange = { txt -> onChange(block.copy(items = items.map { if (it.id == item.id) it.copy(text = txt) else it }), false) },
-                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                        color = if (item.checked) scheme.onSurfaceVariant else ink,
-                                        textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None
-                                    ),
-                                    cursorBrush = SolidColor(primary),
-                                    decorationBox = { inner ->
-                                        if (item.text.isEmpty()) Text("To-do item…", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
-                                        inner()
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
+                            key(item.id) {
+                                val appear = remember { MutableTransitionState(item.id in initialItemIds) }
+                                appear.targetState = true
+                                AnimatedVisibility(
+                                    visibleState = appear,
+                                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) + fadeIn(tween(200))
+                                ) {
+                                    ChecklistRow(
+                                        item = item,
+                                        ink = ink,
+                                        onCheckedChange = { checked ->
+                                            onChange(block.copy(items = items.map { if (it.id == item.id) it.copy(checked = checked) else it }), true)
+                                        },
+                                        onTextChange = { txt -> onChange(block.copy(items = items.map { if (it.id == item.id) it.copy(text = txt) else it }), false) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -583,12 +705,18 @@ private fun EditorBlock(
         }
 
         "photo" -> NfCard(modifier = Modifier.fillMaxWidth(), padding = 0.dp) {
+            val context = LocalContext.current
+            val url = resolveUrl(block.url)
+            val request = remember(url) { ImageRequest.Builder(context).data(url).crossfade(180).build() }
             Box {
                 AsyncImage(
-                    model = resolveUrl(block.url),
+                    model = request,
                     contentDescription = block.caption,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp)
+                        .clickable(enabled = !block.url.isNullOrBlank(), onClickLabel = "View photo", onClick = onOpenPhoto)
                 )
                 Box(
                     modifier = Modifier

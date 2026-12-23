@@ -1,8 +1,13 @@
 package com.noteflow.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -13,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -23,10 +29,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -34,7 +42,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -46,30 +53,41 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.clickable
 
 /** Shared radius scale (Sanka): chips 8, buttons 10, fields/cards/menus 12, sheets 14. */
@@ -94,7 +112,7 @@ fun Modifier.nfClickable(enabled: Boolean = true, pressedScale: Float = 0.94f, o
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        animationSpec = NfMotion.snappy(),
         label = "nfPress"
     )
     this
@@ -116,18 +134,12 @@ fun NfPrimaryButton(
     height: Dp = 44.dp
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "primaryBtnScale"
-    )
 
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
         interactionSource = interaction,
-        modifier = modifier.height(height).scale(scale),
+        modifier = modifier.height(height).nfPressFeedback(interaction),
         shape = RoundedCornerShape(NfRadius.button),
         contentPadding = PaddingValues(horizontal = 14.dp),
         colors = ButtonDefaults.buttonColors(
@@ -168,18 +180,12 @@ fun NfSecondaryButton(
     height: Dp = 44.dp
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "secondaryBtnScale"
-    )
 
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interaction,
-        modifier = modifier.height(height).scale(scale),
+        modifier = modifier.height(height).nfPressFeedback(interaction),
         shape = RoundedCornerShape(NfRadius.button),
         contentPadding = PaddingValues(horizontal = 14.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -222,12 +228,14 @@ fun NfCard(
     val shape = RoundedCornerShape(NfRadius.card)
     val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     if (onClick != null) {
+        val interaction = remember { MutableInteractionSource() }
         Surface(
             onClick = onClick,
-            modifier = modifier.fillMaxWidth(),
+            modifier = modifier.nfPressFeedback(interaction).fillMaxWidth(),
             shape = shape,
             color = MaterialTheme.colorScheme.surface,
             border = border,
+            interactionSource = interaction,
             content = body
         )
     } else {
@@ -252,16 +260,10 @@ fun NfSquareButton(
     size: Dp = 44.dp
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "squareBtnScale"
-    )
     val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        modifier = modifier.size(size).scale(scale),
+        modifier = modifier.size(size).nfPressFeedback(interaction, pressedScale = 0.96f),
         shape = RoundedCornerShape(NfRadius.field),
         color = if (primary) scheme.primary else scheme.surface,
         contentColor = if (primary) scheme.onPrimary else scheme.onSurface,
@@ -286,9 +288,11 @@ fun NfIconButton(
     size: Dp = 40.dp,
     iconSize: Dp = 20.dp
 ) {
+    val interaction = remember { MutableInteractionSource() }
     IconButton(
         onClick = onClick,
-        modifier = modifier.size(size),
+        modifier = modifier.size(size).nfPressFeedback(interaction, pressedScale = 0.96f),
+        interactionSource = interaction,
         colors = IconButtonDefaults.iconButtonColors(
             containerColor = if (active) activeTint.copy(alpha = 0.14f) else Color.Transparent,
             contentColor = if (active) activeTint else tint
@@ -321,7 +325,15 @@ fun NfChip(
         }
     }
     if (onClick != null) {
-        Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(NfRadius.chip), color = bg, content = content)
+        val interaction = remember { MutableInteractionSource() }
+        Surface(
+            onClick = onClick,
+            modifier = modifier.nfPressFeedback(interaction, pressedScale = 0.96f),
+            shape = RoundedCornerShape(NfRadius.chip),
+            color = bg,
+            interactionSource = interaction,
+            content = content
+        )
     } else {
         Surface(modifier = modifier, shape = RoundedCornerShape(NfRadius.chip), color = bg, content = content)
     }
@@ -337,26 +349,37 @@ fun <T> NfChoiceChips(
 ) {
     Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { (value, label) ->
+            val interaction = remember { MutableInteractionSource() }
+            val isSelected = value == selected
             FilterChip(
-                selected = value == selected,
+                selected = isSelected,
                 onClick = { onSelect(value) },
                 label = { Text(label, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1) },
                 shape = RoundedCornerShape(NfRadius.chip),
-                colors = nfFilterChipColors(),
-                modifier = Modifier.weight(1f)
+                colors = nfFilterChipColors(isSelected),
+                interactionSource = interaction,
+                modifier = Modifier.weight(1f).nfPressFeedback(interaction, pressedScale = 0.96f)
             )
         }
     }
 }
 
+/** Filter chip colours; the selection fill and label colour cross-fade in 150 ms. */
 @Composable
-fun nfFilterChipColors() = FilterChipDefaults.filterChipColors(
-    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-    selectedLabelColor = MaterialTheme.colorScheme.primary,
-    selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
-    iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    labelColor = MaterialTheme.colorScheme.onSurface
-)
+fun nfFilterChipColors(selected: Boolean): SelectableChipColors {
+    val scheme = MaterialTheme.colorScheme
+    val container by animateColorAsState(if (selected) scheme.primary.copy(alpha = 0.14f) else scheme.primary.copy(alpha = 0f), NfMotion.quick(), label = "chipFill")
+    val label by animateColorAsState(if (selected) scheme.primary else scheme.onSurface, NfMotion.quick(), label = "chipLabel")
+    val icon by animateColorAsState(if (selected) scheme.primary else scheme.onSurfaceVariant, NfMotion.quick(), label = "chipIcon")
+    return FilterChipDefaults.filterChipColors(
+        containerColor = container,
+        selectedContainerColor = container,
+        labelColor = label,
+        selectedLabelColor = label,
+        iconColor = icon,
+        selectedLeadingIconColor = icon
+    )
+}
 
 /** Material Switch with the scheme colours, plus a visible unchecked thumb on the faint hairline palette. */
 @Composable
@@ -366,7 +389,7 @@ fun nfSwitchColors(): SwitchColors = SwitchDefaults.colors(
     uncheckedBorderColor = nfBorderStrong()
 )
 
-/** Anchored Material dropdown with the Sanka menu look (radius 12, hairline, soft shadow). */
+/** Anchored dropdown with the Sanka menu look (radius 12, hairline, soft shadow) that scales from 0.92 + fades from its anchor. */
 @Composable
 fun NfDropdownMenu(
     expanded: Boolean,
@@ -374,16 +397,101 @@ fun NfDropdownMenu(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    DropdownMenu(
-        expanded = expanded,
+    val expandedState = remember { MutableTransitionState(false) }
+    expandedState.targetState = expanded
+    if (!expandedState.currentState && !expandedState.targetState) return
+
+    val density = LocalDensity.current
+    var transformOrigin by remember { mutableStateOf(TransformOrigin.Center) }
+    val positionProvider = remember(density) {
+        NfMenuPositionProvider(verticalMarginPx = with(density) { 48.dp.roundToPx() }) { anchor, menu ->
+            transformOrigin = nfMenuTransformOrigin(anchor, menu)
+        }
+    }
+    Popup(
         onDismissRequest = onDismissRequest,
-        modifier = modifier,
-        shape = RoundedCornerShape(NfRadius.field),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        shadowElevation = 8.dp,
-        content = content
-    )
+        popupPositionProvider = positionProvider,
+        properties = PopupProperties(focusable = true)
+    ) {
+        val transition = rememberTransition(expandedState, label = "nfMenu")
+        val scale by transition.animateFloat(
+            transitionSpec = { if (targetState) tween(160, easing = NfMotion.EaseOut) else tween(110, easing = FastOutLinearInEasing) },
+            label = "nfMenuScale"
+        ) { open -> if (open) 1f else 0.92f }
+        val alpha by transition.animateFloat(
+            transitionSpec = { if (targetState) tween(160, easing = NfMotion.EaseOut) else tween(110) },
+            label = "nfMenuAlpha"
+        ) { open -> if (open) 1f else 0f }
+        Surface(
+            modifier = Modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                this.alpha = alpha
+                this.transformOrigin = transformOrigin
+            },
+            shape = RoundedCornerShape(NfRadius.field),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            shadowElevation = 8.dp
+        ) {
+            Column(
+                modifier = modifier
+                    .padding(vertical = 8.dp)
+                    .width(IntrinsicSize.Max)
+                    .verticalScroll(rememberScrollState()),
+                content = content
+            )
+        }
+    }
+}
+
+/** Places the menu below its anchor (start-aligned), flipping above or clamping when it doesn't fit. */
+private class NfMenuPositionProvider(
+    private val verticalMarginPx: Int,
+    private val onPositioned: (IntRect, IntRect) -> Unit
+) : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        val width = popupContentSize.width
+        val height = popupContentSize.height
+        val startAligned = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.left else anchorBounds.right - width
+        val endAligned = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.right - width else anchorBounds.left
+        val edge = if (layoutDirection == LayoutDirection.Ltr) windowSize.width - width else 0
+        val x = sequenceOf(startAligned, endAligned, edge).firstOrNull { it >= 0 && it + width <= windowSize.width } ?: endAligned
+
+        val below = maxOf(anchorBounds.bottom, verticalMarginPx)
+        val above = anchorBounds.top - height
+        val centered = anchorBounds.top - height / 2
+        val bottomEdge = windowSize.height - height - verticalMarginPx
+        val y = sequenceOf(below, above, centered, bottomEdge).firstOrNull {
+            it >= verticalMarginPx && it + height <= windowSize.height - verticalMarginPx
+        } ?: above
+
+        onPositioned(anchorBounds, IntRect(x, y, x + width, y + height))
+        return IntOffset(x, y)
+    }
+}
+
+/** Transform origin at the part of the menu that overlaps (or touches) its anchor. */
+private fun nfMenuTransformOrigin(anchor: IntRect, menu: IntRect): TransformOrigin {
+    val pivotX = when {
+        menu.left >= anchor.right -> 0f
+        menu.right <= anchor.left -> 1f
+        menu.width == 0 -> 0f
+        else -> {
+            val center = (maxOf(anchor.left, menu.left) + minOf(anchor.right, menu.right)) / 2
+            (center - menu.left).toFloat() / menu.width
+        }
+    }
+    val pivotY = when {
+        menu.top >= anchor.bottom -> 0f
+        menu.bottom <= anchor.top -> 1f
+        menu.height == 0 -> 0f
+        else -> {
+            val center = (maxOf(anchor.top, menu.top) + minOf(anchor.bottom, menu.bottom)) / 2
+            (center - menu.top).toFloat() / menu.height
+        }
+    }
+    return TransformOrigin(pivotX, pivotY)
 }
 
 @Composable
@@ -399,6 +507,7 @@ fun NfMenuHeader(text: String) {
 @Composable
 fun NfMenuItem(text: String, selected: Boolean, onClick: () -> Unit, icon: ImageVector? = null) {
     val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
     DropdownMenuItem(
         text = {
             Text(
@@ -416,7 +525,8 @@ fun NfMenuItem(text: String, selected: Boolean, onClick: () -> Unit, icon: Image
             null
         },
         contentPadding = MenuDefaults.DropdownMenuItemContentPadding,
-        modifier = Modifier.height(44.dp)
+        interactionSource = interaction,
+        modifier = Modifier.height(44.dp).nfPressFeedback(interaction, pressedScale = 0.97f)
     )
 }
 
@@ -543,7 +653,7 @@ fun NfEmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    NfCard(modifier = modifier.fillMaxWidth(), padding = 24.dp) {
+    NfCard(modifier = modifier.nfFloatIn().fillMaxWidth(), padding = 24.dp) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,

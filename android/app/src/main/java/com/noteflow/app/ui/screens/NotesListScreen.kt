@@ -10,23 +10,26 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
-import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -65,6 +68,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import com.noteflow.app.data.*
 import com.noteflow.app.ui.NoteFlowUiState
@@ -73,6 +77,7 @@ import com.noteflow.app.ui.components.*
 import com.noteflow.app.ui.navigation.LocalBottomBarClearance
 import com.noteflow.app.ui.theme.NoteFlowColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.Instant
 
 private val AMBER = Color(0xFFF59E0B)
@@ -188,6 +193,30 @@ fun NotesListScreen(
     var pullRequested by remember { mutableStateOf(false) }
     LaunchedEffect(state.isSyncing) { if (!state.isSyncing) pullRequested = false }
 
+    // Replays the card reveal when what the list shows changes (not on sync refreshes or edits).
+    val settledQuery by produceState(state.searchQuery, state.searchQuery) {
+        delay(300)
+        value = state.searchQuery
+    }
+    val revealKey = listOf(layout, state.notesGrouping, state.sortOrder, state.activeSectionId, state.activeTag, state.quickFilter, settledQuery.trim())
+        .joinToString("|")
+
+    // Cards shrink away before Restore / Delete forever actually removes them from the list.
+    val reduceMotion = rememberSystemAnimationsDisabled()
+    val deletingIds = remember { mutableStateListOf<String>() }
+    val removeAnimated: (String, (String) -> Unit) -> Unit = { id, action ->
+        if (reduceMotion) {
+            action(id)
+        } else if (id !in deletingIds) {
+            deletingIds += id
+            vm.viewModelScope.launch {
+                delay(210)
+                action(id)
+                deletingIds -= id
+            }
+        }
+    }
+
     val cardActions = NoteCardActions(
         darkTheme = darkTheme,
         sections = state.sections,
@@ -197,8 +226,9 @@ fun NotesListScreen(
         now = now,
         resolveUrl = vm.api::resolveFileUrl,
         onSelect = { id -> if (!isTrash) onSelectNote(id) },
-        onRestore = { vm.restoreNote(it) },
-        onDelete = { vm.permanentlyDeleteNote(it) }
+        onRestore = { id -> removeAnimated(id) { vm.restoreNote(it) } },
+        onDelete = { id -> removeAnimated(id) { vm.permanentlyDeleteNote(it) } },
+        deletingIds = deletingIds
     )
 
     Column(
@@ -258,14 +288,16 @@ fun NotesListScreen(
                     )
                 }
             } else {
+                // Switching layouts cross-fades the container; the new layout then runs the reveal.
                 AnimatedContent(
-                    targetState = kind,
-                    transitionSpec = { fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(140)) },
+                    targetState = LayoutTarget(kind, revealKey),
+                    contentKey = { it.kind },
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(180)) },
                     label = "notesLayout"
                 ) { target ->
                     val toggle: (String) -> Unit = { key -> collapsedGroups[key] = collapsedGroups[key] != true }
-                    when (target) {
-                        LayoutKind.LIST -> NotesListLayout(listState, groups, collapsedGroups, state.notesGrouping, toggle, cardActions, bottomClearance)
+                    when (target.kind) {
+                        LayoutKind.LIST -> NotesListLayout(listState, groups, collapsedGroups, state.notesGrouping, toggle, cardActions, bottomClearance, target.revealKey)
                         LayoutKind.GRID -> NotesGridLayout(
                             gridState,
                             columns = if (layout == NotesLayout.GRID3) 3 else 2,
@@ -274,7 +306,8 @@ fun NotesListScreen(
                             grouping = state.notesGrouping,
                             onToggle = toggle,
                             actions = cardActions,
-                            bottomClearance = bottomClearance
+                            bottomClearance = bottomClearance,
+                            revealKey = target.revealKey
                         )
                         LayoutKind.TIMELINE -> NotesTimelineLayout(
                             timelineState,
@@ -284,7 +317,8 @@ fun NotesListScreen(
                             state.sortOrder,
                             toggle,
                             cardActions,
-                            bottomClearance
+                            bottomClearance,
+                            target.revealKey
                         )
                     }
                 }
@@ -335,13 +369,21 @@ private fun NotesHeader(
                     Text(heading, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(subtitle, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                 }
-                if (state.isOffline || state.pendingOpsCount > 0) {
+                val offlineLabel = when {
+                    state.isOffline && state.pendingOpsCount > 0 -> "Offline · ${state.pendingOpsCount}"
+                    state.isOffline -> "Offline"
+                    state.pendingOpsCount > 0 -> "${state.pendingOpsCount} pending"
+                    else -> null
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = offlineLabel != null,
+                    enter = fadeIn(NfMotion.quick()) + slideInHorizontally(NfMotion.snappy()) { it / 2 },
+                    exit = fadeOut(NfMotion.quick()) + slideOutHorizontally(tween(180)) { it / 2 }
+                ) {
+                    var lastLabel by remember { mutableStateOf(offlineLabel.orEmpty()) }
+                    if (offlineLabel != null) lastLabel = offlineLabel
                     NfChip(
-                        text = when {
-                            state.isOffline && state.pendingOpsCount > 0 -> "Offline · ${state.pendingOpsCount}"
-                            state.isOffline -> "Offline"
-                            else -> "${state.pendingOpsCount} pending"
-                        },
+                        text = lastLabel,
                         icon = if (state.isOffline) Icons.Rounded.CloudOff else Icons.Rounded.CloudUpload,
                         tint = AMBER,
                         onClick = { vm.syncNow() }
@@ -407,15 +449,19 @@ private fun NotesHeader(
                         QuickFilter.TRASH -> Icons.Rounded.DeleteOutline
                         QuickFilter.ALL -> null
                     }
+                    val chipInteraction = remember { MutableInteractionSource() }
+                    val chipSelected = state.quickFilter == filter
                     FilterChip(
-                        selected = state.quickFilter == filter,
+                        selected = chipSelected,
                         onClick = { vm.setQuickFilter(filter) },
                         label = {
                             Text(if (filter == QuickFilter.TRASH && state.trashedNotes.isNotEmpty()) "Trash ${state.trashedNotes.size}" else filter.label)
                         },
                         leadingIcon = icon?.let { ic -> { Icon(ic, contentDescription = null, modifier = Modifier.size(16.dp)) } },
                         shape = RoundedCornerShape(NfRadius.chip),
-                        colors = nfFilterChipColors()
+                        colors = nfFilterChipColors(chipSelected),
+                        interactionSource = chipInteraction,
+                        modifier = Modifier.nfPressFeedback(chipInteraction, pressedScale = 0.96f)
                     )
                 }
             }
@@ -490,8 +536,12 @@ class NoteCardActions(
     val resolveUrl: (String?) -> String,
     val onSelect: (String) -> Unit,
     val onRestore: (String) -> Unit,
-    val onDelete: (String) -> Unit
+    val onDelete: (String) -> Unit,
+    /** Notes playing their shrink-away exit before being removed. */
+    val deletingIds: List<String> = emptyList()
 )
+
+private data class LayoutTarget(val kind: LayoutKind, val revealKey: String)
 
 @Composable
 private fun NotesListLayout(
@@ -501,25 +551,47 @@ private fun NotesListLayout(
     grouping: NoteGrouping,
     onToggle: (String) -> Unit,
     actions: NoteCardActions,
-    bottomClearance: androidx.compose.ui.unit.Dp
+    bottomClearance: androidx.compose.ui.unit.Dp,
+    revealKey: String
 ) {
+    val scrolling = { state.isScrollInProgress }
     LazyColumn(
         state = state,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomClearance + 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        var cardsBefore = 0
         groups.forEach { group ->
+            val firstCard = cardsBefore
             val isCollapsed = collapsed[group.key] == true
             if (group.title.isNotEmpty()) {
-                item(key = "header:${group.key}", contentType = "header") {
-                    GroupHeader(group, grouping, isCollapsed, onToggle = { onToggle(group.key) }, modifier = Modifier.animateItem())
+                val key = "header:${group.key}"
+                item(key = key, contentType = "header") {
+                    GroupHeader(
+                        group,
+                        grouping,
+                        isCollapsed,
+                        onToggle = { onToggle(group.key) },
+                        modifier = nfAnimateItem().nfHeaderReveal(key, revealKey, NfReveal.staggerIndex(firstCard), scrolling)
+                    )
                 }
             }
             if (!isCollapsed) {
-                items(group.notes, key = { "${group.key}/${it.id}" }, contentType = { "note" }) { note ->
-                    NoteListCard(note, actions, modifier = Modifier.animateItem())
+                itemsIndexed(group.notes, key = { _, note -> "${group.key}/${note.id}" }, contentType = { _, _ -> "note" }) { i, note ->
+                    NoteListCard(
+                        note,
+                        actions,
+                        modifier = nfAnimateItem().nfBubbleReveal(
+                            itemKey = "${group.key}/${note.id}",
+                            revealKey = revealKey,
+                            staggerIndex = NfReveal.staggerIndex(firstCard + i),
+                            isScrolling = scrolling,
+                            isDeleting = note.id in actions.deletingIds
+                        )
+                    )
                 }
+                cardsBefore += group.notes.size
             }
         }
     }
@@ -534,8 +606,10 @@ private fun NotesGridLayout(
     grouping: NoteGrouping,
     onToggle: (String) -> Unit,
     actions: NoteCardActions,
-    bottomClearance: androidx.compose.ui.unit.Dp
+    bottomClearance: androidx.compose.ui.unit.Dp,
+    revealKey: String
 ) {
+    val scrolling = { state.isScrollInProgress }
     LazyVerticalStaggeredGrid(
         columns = StaggeredGridCells.Fixed(columns),
         state = state,
@@ -544,17 +618,38 @@ private fun NotesGridLayout(
         verticalItemSpacing = 10.dp,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        var cardsBefore = 0
         groups.forEach { group ->
+            val firstCard = cardsBefore
             val isCollapsed = collapsed[group.key] == true
             if (group.title.isNotEmpty()) {
-                item(key = "header:${group.key}", contentType = "header", span = StaggeredGridItemSpan.FullLine) {
-                    GroupHeader(group, grouping, isCollapsed, onToggle = { onToggle(group.key) }, modifier = Modifier.animateItem())
+                val key = "header:${group.key}"
+                item(key = key, contentType = "header", span = StaggeredGridItemSpan.FullLine) {
+                    GroupHeader(
+                        group,
+                        grouping,
+                        isCollapsed,
+                        onToggle = { onToggle(group.key) },
+                        modifier = nfAnimateItem().nfHeaderReveal(key, revealKey, NfReveal.staggerIndex(firstCard), scrolling)
+                    )
                 }
             }
             if (!isCollapsed) {
-                items(group.notes, key = { "${group.key}/${it.id}" }, contentType = { "note" }) { note ->
-                    NoteGridCard(note, columns, actions, modifier = Modifier.animateItem())
+                itemsIndexed(group.notes, key = { _, note -> "${group.key}/${note.id}" }, contentType = { _, _ -> "note" }) { i, note ->
+                    NoteGridCard(
+                        note,
+                        columns,
+                        actions,
+                        modifier = nfAnimateItem().nfBubbleReveal(
+                            itemKey = "${group.key}/${note.id}",
+                            revealKey = revealKey,
+                            staggerIndex = NfReveal.staggerIndex(firstCard + i),
+                            isScrolling = scrolling,
+                            isDeleting = note.id in actions.deletingIds
+                        )
+                    )
                 }
+                cardsBefore += group.notes.size
             }
         }
     }
@@ -569,10 +664,12 @@ private fun NotesTimelineLayout(
     order: SortOrder,
     onToggle: (String) -> Unit,
     actions: NoteCardActions,
-    bottomClearance: androidx.compose.ui.unit.Dp
+    bottomClearance: androidx.compose.ui.unit.Dp,
+    revealKey: String
 ) {
     val railColor = MaterialTheme.colorScheme.outline
     val collapsible = grouping != NoteGrouping.NONE
+    val scrolling = { state.isScrollInProgress }
     // The rail starts at the first pill/node instead of the top edge of the list.
     val firstKey = groups.firstOrNull()?.let { g -> if (g.title.isNotEmpty()) "header:${g.key}" else g.notes.firstOrNull()?.let { "${g.key}/${it.id}" } }
     LazyColumn(
@@ -580,7 +677,9 @@ private fun NotesTimelineLayout(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 4.dp, bottom = bottomClearance + 16.dp)
     ) {
+        var cardsBefore = 0
         groups.forEach { group ->
+            val firstCard = cardsBefore
             val isCollapsed = collapsible && collapsed[group.key] == true
             if (group.title.isNotEmpty()) {
                 val key = "header:${group.key}"
@@ -593,14 +692,31 @@ private fun NotesTimelineLayout(
                         railColor = railColor,
                         first = key == firstKey,
                         onToggle = { onToggle(group.key) },
-                        modifier = Modifier.animateItem()
+                        modifier = nfAnimateItem(),
+                        pillModifier = Modifier.nfHeaderReveal(key, revealKey, NfReveal.staggerIndex(firstCard), scrolling)
                     )
                 }
             }
             if (!isCollapsed) {
-                items(group.notes, key = { "${group.key}/${it.id}" }, contentType = { "note" }) { note ->
-                    TimelineRow(note, order, railColor, actions, first = "${group.key}/${note.id}" == firstKey, modifier = Modifier.animateItem())
+                itemsIndexed(group.notes, key = { _, note -> "${group.key}/${note.id}" }, contentType = { _, _ -> "note" }) { i, note ->
+                    val key = "${group.key}/${note.id}"
+                    TimelineRow(
+                        note,
+                        order,
+                        railColor,
+                        actions,
+                        first = key == firstKey,
+                        modifier = nfAnimateItem(),
+                        contentModifier = Modifier.nfBubbleReveal(
+                            itemKey = key,
+                            revealKey = revealKey,
+                            staggerIndex = NfReveal.staggerIndex(firstCard + i),
+                            isScrolling = scrolling,
+                            isDeleting = note.id in actions.deletingIds
+                        )
+                    )
                 }
+                cardsBefore += group.notes.size
             }
         }
     }
@@ -688,12 +804,14 @@ private fun NoteSurface(
     val (bg, border) = NoteFlowColors.noteTint(note.color, actions.darkTheme)
     val stripe = NoteFlowColors.noteColorSwatches.firstOrNull { it.first == note.color && note.color != "default" }?.second
     val selected = note.id == actions.activeNoteId
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = { actions.onSelect(note.id) },
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.nfPressFeedback(interaction).fillMaxWidth(),
         shape = RoundedCornerShape(NfRadius.card),
         color = bg,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) scheme.primary else border)
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) scheme.primary else border),
+        interactionSource = interaction
     ) {
         Column(
             modifier = if (stripe != null) Modifier.drawBehind { drawRect(stripe, size = Size(3.dp.toPx(), size.height)) } else Modifier,
@@ -875,7 +993,15 @@ private fun NoteGridCard(note: Note, columns: Int, actions: NoteCardActions, mod
 private const val RAIL_CENTER_DP = 14
 
 @Composable
-private fun TimelineRow(note: Note, order: SortOrder, railColor: Color, actions: NoteCardActions, first: Boolean, modifier: Modifier = Modifier) {
+private fun TimelineRow(
+    note: Note,
+    order: SortOrder,
+    railColor: Color,
+    actions: NoteCardActions,
+    first: Boolean,
+    modifier: Modifier = Modifier,
+    contentModifier: Modifier = Modifier
+) {
     val scheme = MaterialTheme.colorScheme
     val canvas = scheme.background
     val swatch = NoteFlowColors.noteColorSwatches.firstOrNull { it.first == note.color && note.color != "default" }?.second ?: scheme.primary
@@ -889,7 +1015,8 @@ private fun TimelineRow(note: Note, order: SortOrder, railColor: Color, actions:
                 drawLine(railColor, Offset(x, top), Offset(x, size.height), strokeWidth = 2.dp.toPx())
             }
     ) {
-        Box(modifier = Modifier.width((RAIL_CENTER_DP * 2).dp).padding(top = 2.dp), contentAlignment = Alignment.TopCenter) {
+        // The rail stays put; only the node and the card take part in the reveal.
+        Box(modifier = contentModifier.width((RAIL_CENTER_DP * 2).dp).padding(top = 2.dp), contentAlignment = Alignment.TopCenter) {
             if (note.isPinned) {
                 Box(
                     modifier = Modifier
@@ -916,6 +1043,7 @@ private fun TimelineRow(note: Note, order: SortOrder, railColor: Color, actions:
         Column(
             modifier = Modifier
                 .weight(1f)
+                .then(contentModifier)
                 .padding(start = 6.dp, bottom = 14.dp)
         ) {
             if (caption != null) {
@@ -979,7 +1107,8 @@ private fun TimelineGroupPill(
     railColor: Color,
     first: Boolean,
     onToggle: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pillModifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val rotation by animateFloatAsState(if (collapsed) -90f else 0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium), label = "pillChevron")
@@ -1000,7 +1129,7 @@ private fun TimelineGroupPill(
             shape = RoundedCornerShape(50),
             color = if (isDay) scheme.primary.copy(alpha = 0.12f).compositeOverCanvas(scheme.background) else scheme.surface,
             border = BorderStroke(1.dp, if (isDay) scheme.primary.copy(alpha = 0.25f) else scheme.outline),
-            modifier = Modifier.padding(start = 2.dp)
+            modifier = pillModifier.padding(start = 2.dp)
         ) {
             Row(
                 modifier = Modifier.padding(start = 10.dp, end = if (collapsible) 8.dp else 12.dp, top = 5.dp, bottom = 5.dp),

@@ -1,8 +1,11 @@
 package com.noteflow.app.ui.theme
 
 import android.app.Activity
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -12,7 +15,10 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -181,6 +187,42 @@ private val NoteFlowShapes = Shapes(
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+/** Lets full-screen overlays on a black backdrop (the photo viewer) force light system-bar icons. */
+object NoteFlowSystemBars {
+    var forceLightIcons by mutableStateOf(false)
+}
+
+@Composable
+private fun animatedColor(target: Color): Color =
+    animateColorAsState(target, animationSpec = tween(200), label = "themeColor").value
+
+/** Theme and accent switches cross-fade instead of snapping. */
+@Composable
+private fun ColorScheme.animated(): ColorScheme = copy(
+    primary = animatedColor(primary),
+    onPrimary = animatedColor(onPrimary),
+    primaryContainer = animatedColor(primaryContainer),
+    onPrimaryContainer = animatedColor(onPrimaryContainer),
+    background = animatedColor(background),
+    onBackground = animatedColor(onBackground),
+    surface = animatedColor(surface),
+    onSurface = animatedColor(onSurface),
+    surfaceVariant = animatedColor(surfaceVariant),
+    onSurfaceVariant = animatedColor(onSurfaceVariant),
+    outline = animatedColor(outline),
+    outlineVariant = animatedColor(outlineVariant),
+    secondaryContainer = animatedColor(secondaryContainer),
+    onSecondaryContainer = animatedColor(onSecondaryContainer),
+    surfaceContainerLowest = animatedColor(surfaceContainerLowest),
+    surfaceContainerLow = animatedColor(surfaceContainerLow),
+    surfaceContainer = animatedColor(surfaceContainer),
+    surfaceContainerHigh = animatedColor(surfaceContainerHigh),
+    surfaceContainerHighest = animatedColor(surfaceContainerHighest),
+    inverseSurface = animatedColor(inverseSurface),
+    inverseOnSurface = animatedColor(inverseOnSurface),
+    error = animatedColor(error)
+)
+
 @Composable
 fun NoteFlowTheme(
     themeMode: ThemeMode = ThemeMode.LIGHT,
@@ -194,7 +236,7 @@ fun NoteFlowTheme(
     }
     val accent = NoteFlowColors.parseHex(accentColorHex, NoteFlowColors.DefaultAccent)
 
-    val scheme = if (useDark) {
+    val targetScheme = if (useDark) {
         darkColorScheme(
             primary = accent,
             onPrimary = Color.White,
@@ -250,13 +292,16 @@ fun NoteFlowTheme(
         )
     }
 
+    val scheme = targetScheme.animated()
+
     val view = LocalView.current
+    val lightIcons = !useDark && !NoteFlowSystemBars.forceLightIcons
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !useDark
-                isAppearanceLightNavigationBars = !useDark
+                isAppearanceLightStatusBars = lightIcons
+                isAppearanceLightNavigationBars = lightIcons
             }
         }
     }

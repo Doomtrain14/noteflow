@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.noteflow.app.data.NoteFlowTab
 import com.noteflow.app.ui.theme.NoteFlowColors
 import com.noteflow.app.ui.components.LocalShellHaze
+import com.noteflow.app.ui.components.nfPressFeedback
 import com.noteflow.app.ui.components.noteflowGlass
 
 /** Shared state for the floating tab bar so screens can minimize/restore it. */
@@ -224,13 +225,15 @@ fun NoteFlowFloatingNavBar(
                                 animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
                                 label = "navIconScale"
                             )
+                            val itemInteraction = remember { MutableInteractionSource() }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
+                                    .nfPressFeedback(itemInteraction, pressedScale = 0.96f)
                                     .clip(RoundedCornerShape(22.dp))
                                     .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
+                                        interactionSource = itemInteraction,
                                         indication = null
                                     ) {
                                         if (!selected) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
