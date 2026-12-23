@@ -5,6 +5,7 @@ import type { Note, NotesLayout, Section } from '../types';
 import { formatRelativeTime } from '../utils/dates';
 import { extractPlainText, getChecklistProgress, getFirstPhotoUrl, hasAttachments } from '../utils/markdown';
 import { getNoteTintStyle } from '../utils/theme';
+import { FadeImage } from './FadeImage';
 
 interface NoteCardProps {
   note: Note;
@@ -150,7 +151,7 @@ export function NoteCard({
       'flex flex-col',
       <>
         {firstPhoto && (
-          <img
+          <FadeImage
             src={resolveFileUrl(firstPhoto)}
             alt=""
             loading="lazy"
@@ -208,7 +209,7 @@ export function NoteCard({
             )}
           </div>
           {firstPhoto && (
-            <img
+            <FadeImage
               src={resolveFileUrl(firstPhoto)}
               alt=""
               loading="lazy"
@@ -251,7 +252,7 @@ export function NoteCard({
         </div>
 
         {firstPhoto && (
-          <img
+          <FadeImage
             src={resolveFileUrl(firstPhoto)}
             alt=""
             loading="lazy"

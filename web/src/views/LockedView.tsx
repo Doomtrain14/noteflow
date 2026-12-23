@@ -1,4 +1,5 @@
 import { Lock, LockOpen, Plus, ShieldCheck } from 'lucide-react';
+import { Reveal } from '../components/BubbleReveal';
 import { NoteCard } from '../components/NoteCard';
 import { useAuth } from '../context/AuthContext';
 import { useNotes } from '../context/NotesContext';
@@ -25,7 +26,7 @@ function VaultHero({
   onAction: () => void;
 }) {
   return (
-    <div className="nf-card nf-view-in flex flex-col items-center gap-3 p-8 text-center">
+    <div className="nf-card nf-float-in flex flex-col items-center gap-3 p-8 text-center">
       <div className="nf-tile h-14 w-14 rounded-lg" style={{ background: 'color-mix(in srgb, var(--vault) 15%, transparent)', color: 'var(--vault)' }}>
         {icon}
       </div>
@@ -85,19 +86,20 @@ export function LockedView({ onSelectNote, onRequestUnlock, onRequestPinSetup, o
       </div>
 
       {lockedNotes.length === 0 ? (
-        <div className="nf-card p-6 text-center text-sm text-muted">No locked notes yet. Tap the lock icon on any note or press New.</div>
+        <div className="nf-card nf-float-in p-6 text-center text-sm text-muted">No locked notes yet. Tap the lock icon on any note or press New.</div>
       ) : (
         <div className="space-y-2.5">
-          {lockedNotes.map(note => (
-            <NoteCard
-              key={note.id}
-              note={note}
-              section={sections.find(s => s.id === note.sectionId)}
-              selected={note.id === activeNoteId}
-              dark={resolvedDark}
-              vaultUnlocked
-              onSelect={() => onSelectNote(note.id)}
-            />
+          {lockedNotes.map((note, i) => (
+            <Reveal key={note.id} itemKey={note.id} order={i} exitKey={`note:${note.id}`}>
+              <NoteCard
+                note={note}
+                section={sections.find(s => s.id === note.sectionId)}
+                selected={note.id === activeNoteId}
+                dark={resolvedDark}
+                vaultUnlocked
+                onSelect={() => onSelectNote(note.id)}
+              />
+            </Reveal>
           ))}
         </div>
       )}

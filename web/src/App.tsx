@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowDownAZ,
   ArrowUpDown,
@@ -23,8 +23,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { RevealScope, animateExit } from './components/BubbleReveal';
 import { DropdownMenu } from './components/Controls';
-import { DesktopNavRail, FloatingNavBar } from './components/FloatingNavBar';
+import { DesktopNavRail, FloatingNavBar, NAV_ITEMS } from './components/FloatingNavBar';
 import { Collapsible } from './components/Collapsible';
 import { NotesList } from './components/NotesList';
 import { NoteEditor } from './components/NoteEditor';
@@ -33,6 +34,8 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotesProvider, useNotes } from './context/NotesContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import type { GroupBy, NoteFlowTab, NotesLayout, QuickFilter, SortOrder } from './types';
+import { NF_SPRINGS, NfMotion, nextRevealKey, prefersReducedMotion, revealSignature, springEase, type RevealKeyState } from './utils/motion';
+import { fadeOutSnapshot, isWideLayout } from './utils/motionDom';
 import { AuthScreen } from './views/AuthScreen';
 import { FoldersView } from './views/FoldersView';
 import { LockedView } from './views/LockedView';
@@ -89,7 +92,20 @@ function usePersistentChoice<T extends string>(key: string, allowed: readonly T[
   return [value, update];
 }
 
-function NoteFlowShell() {
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(t);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+function tabIndex(tab: NoteFlowTab): number {
+  return NAV_ITEMS.findIndex(item => item.id === tab);
+}
+
+function NoteFlowShell({ enteringFromAuth }: { enteringFromAuth: boolean }) {
   const { user, pinCodeLength, pinUnlocked, unlockWithPin, setPinCode } = useAuth();
   const {
     filteredNotes,
@@ -128,8 +144,18 @@ function NoteFlowShell() {
   const [navMinimized, setNavMinimized] = useState(false);
   const [headerCollapsed, setHeaderCollapsed] = useState(false);
   const [mobileEditing, setMobileEditing] = useState(false);
+  const [editorLeaving, setEditorLeaving] = useState(false);
   const [pinModal, setPinModal] = useState<{ mode: 'unlock' | 'setup'; afterSuccess?: () => void } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const editorPaneRef = useRef<HTMLElement>(null);
+  const listWrapRef = useRef<HTMLDivElement>(null);
+  const pendingTabDir = useRef<number | null>(null);
+  const titleRef = useRef<HTMLDivElement>(null);
+  const titleSeen = useRef<{ tab: NoteFlowTab; filter: string } | null>(null);
+  const editorLeaveAnim = useRef<Animation | null>(null);
+  const layoutShown = useRef(false);
+  const revealState = useRef<RevealKeyState | null>(null);
   const lastScrollTop = useRef(0);
   const scrollAccum = useRef(0);
   const headerCollapsedRef = useRef(false);
@@ -193,23 +219,136 @@ function NoteFlowShell() {
     if (el && el.scrollHeight <= el.clientHeight + 4) setHeaderCollapsedSettled(false);
   }, [filteredNotes.length, layout, groupBy, quickFilter, collapsedGroups, setHeaderCollapsedSettled]);
 
-  if (!user) return <AuthScreen />;
+  // Card reveal generation: bumps (and replays the Piks reveal) when the visible list is reshaped.
+  const revealSearch = useDebouncedValue(searchQuery.trim(), 250);
+  revealState.current = nextRevealKey(
+    revealState.current,
+    revealSignature({
+      tab: activeTab,
+      layout,
+      groupBy,
+      sortOrder,
+      quickFilter,
+      sectionId: activeSectionId,
+      tag: activeTag,
+      search: revealSearch,
+      userId,
+    })
+  );
+  const revealKey = String(revealState.current.generation);
+
+  // Incoming tab content slides 24px from the side of the tapped tab (the outgoing copy fades separately).
+  useLayoutEffect(() => {
+    const dir = pendingTabDir.current;
+    pendingTabDir.current = null;
+    const el = mainRef.current;
+    if (dir === null || !el || typeof el.animate !== 'function') return;
+    el.animate([{ translate: `${dir * NfMotion.tabSlidePx}px 0px` }, { translate: '0px 0px' }], {
+      duration: NF_SPRINGS.snappy.durationMs,
+      easing: springEase('snappy'),
+    });
+    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: NfMotion.easeOut });
+  }, [activeTab]);
+
+  // Folder / tag filter changes swap the Notes title in place.
+  useLayoutEffect(() => {
+    const prev = titleSeen.current;
+    const next = { tab: activeTab, filter: `${activeSectionId ?? ''}|${activeTag ?? ''}` };
+    titleSeen.current = next;
+    const el = titleRef.current;
+    if (!prev || prev.tab !== next.tab || prev.filter === next.filter || !el || prefersReducedMotion()) return;
+    el.animate(
+      [
+        { opacity: 0, translate: '0px 8px' },
+        { opacity: 1, translate: '0px 0px' },
+      ],
+      { duration: NfMotion.standardMs, easing: NfMotion.easeOut }
+    );
+  }, [activeTab, activeSectionId, activeTag]);
+
+  // Layout / grouping switches cross-fade the list container while the cards replay their reveal.
+  useLayoutEffect(() => {
+    const el = listWrapRef.current;
+    if (!el) return;
+    if (!layoutShown.current) {
+      layoutShown.current = true;
+      return;
+    }
+    if (!prefersReducedMotion() && typeof el.animate === 'function') {
+      el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: NfMotion.easeOut });
+    }
+  }, [layout, groupBy]);
+
+  // Phone pop: the editor slides 30% to the right and fades over the list, then hides.
+  useLayoutEffect(() => {
+    if (!editorLeaving) return;
+    const el = editorPaneRef.current;
+    if (!el || typeof el.animate !== 'function') {
+      setMobileEditing(false);
+      setEditorLeaving(false);
+      return;
+    }
+    const anim = el.animate(
+      [
+        { translate: '0px 0px', opacity: 1 },
+        { translate: '30% 0px', opacity: 0 },
+      ],
+      { duration: NfMotion.popMs, easing: 'cubic-bezier(0.3, 0, 0.8, 0.15)', fill: 'forwards' }
+    );
+    editorLeaveAnim.current = anim;
+    anim.finished.then(
+      () => {
+        setMobileEditing(false);
+        setEditorLeaving(false);
+      },
+      () => {}
+    );
+  }, [editorLeaving]);
+
+  useLayoutEffect(() => {
+    if (mobileEditing) return;
+    editorLeaveAnim.current?.cancel();
+    editorLeaveAnim.current = null;
+    setEditorLeaving(false);
+  }, [mobileEditing]);
+
+  if (!user) return null;
+
+  function switchTab(next: NoteFlowTab) {
+    if (next === activeTab) return;
+    const el = mainRef.current;
+    if (el && !prefersReducedMotion()) {
+      fadeOutSnapshot(el, NfMotion.tabOutMs);
+      pendingTabDir.current = Math.sign(tabIndex(next) - tabIndex(activeTab)) || 1;
+    }
+    setActiveTab(next);
+  }
+
+  function closeEditor() {
+    if (prefersReducedMotion() || isWideLayout() || !editorPaneRef.current) {
+      setMobileEditing(false);
+      return;
+    }
+    setEditorLeaving(true);
+  }
 
   async function handleQuickCreate(opts?: { locked?: boolean }) {
-    if (!opts?.locked) setActiveTab('notes');
+    if (!opts?.locked) switchTab('notes');
     if (quickFilter === 'trash') setQuickFilter('all');
     await createNote(opts);
+    setEditorLeaving(false);
     setMobileEditing(true);
   }
 
   function handleSelectNote(id: string) {
     setActiveNoteId(id);
+    setEditorLeaving(false);
     setMobileEditing(true);
   }
 
   function selectTab(tab: NoteFlowTab) {
     if (tab === activeTab) setNavMinimized(false);
-    else setActiveTab(tab);
+    else switchTab(tab);
     setMobileEditing(false);
   }
 
@@ -281,7 +420,7 @@ function NoteFlowShell() {
   };
 
   const titleBlock = (
-    <div key={tabTitle[activeTab]} className="nf-view-in min-w-0">
+    <div ref={titleRef} className="min-w-0">
       <h1 className="truncate text-[28px] font-bold leading-tight tracking-[-0.03em] text-ink">{tabTitle[activeTab]}</h1>
       {tabSubtitle[activeTab] && <p className="mt-0.5 text-[13px] font-medium text-muted">{tabSubtitle[activeTab]}</p>}
     </div>
@@ -301,14 +440,15 @@ function NoteFlowShell() {
   );
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-canvas text-ink">
+    <div className={`flex h-[100dvh] w-screen overflow-hidden bg-canvas text-ink ${enteringFromAuth ? 'nf-shell-in' : ''}`}>
       <DesktopNavRail activeTab={activeTab} badges={{ locked: lockedBadge }} onSelect={selectTab} onQuickCreate={() => void handleQuickCreate()} />
 
       <main
+        ref={mainRef}
         className={`relative flex h-full min-w-0 flex-col bg-canvas ${
           activeTab === 'settings'
             ? 'flex-1'
-            : mobileEditing
+            : mobileEditing && !editorLeaving
               ? 'nf-list-pane hidden md:flex md:flex-none md:border-r'
               : 'nf-list-pane flex-1 md:flex-none md:border-r'
         }`}
@@ -366,7 +506,7 @@ function NoteFlowShell() {
               >
                 <Plus className="h-[22px] w-[22px]" strokeWidth={2.4} />
               </button>
-              <div className="relative min-w-0 flex-1">
+              <div className="nf-search relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
                 <input
                   type="text"
@@ -448,118 +588,135 @@ function NoteFlowShell() {
           <header className="shrink-0 px-4 pb-3 pt-[max(16px,env(safe-area-inset-top))]">{titleBlock}</header>
         )}
 
-        <div ref={scrollRef} onScroll={handleListScroll} className="flex-1 overflow-y-auto px-4 pb-32 pt-1 md:pb-6">
-          <div key={activeTab} className="nf-view-in">
-            {isNotes && (
-              <div className="space-y-2.5 pt-1">
-                {quickFilter === 'trash' && trashedNotes.length > 0 && (
-                  <div className="nf-card flex items-center justify-between p-3 text-xs">
-                    <span className="text-muted">Trash empties automatically after 30 days.</span>
-                    <button type="button" onClick={() => void emptyTrash()} className="font-semibold hover:underline" style={{ color: 'var(--danger)' }}>
-                      Empty trash
-                    </button>
-                  </div>
-                )}
-
-                {isLoading && filteredNotes.length === 0 ? (
-                  <div className="space-y-2.5">
-                    {[1, 2, 3].map(n => (
-                      <div key={n} className="h-24 animate-pulse rounded-xl bg-elevated" />
-                    ))}
-                  </div>
-                ) : filteredNotes.length === 0 ? (
-                  <div className="nf-card flex flex-col items-center gap-2.5 p-8 text-center">
-                    <span className="nf-tile h-12 w-12 rounded-xl">
-                      <StickyNote className="h-6 w-6" />
-                    </span>
-                    <h3 className="text-base font-semibold text-ink">
-                      {quickFilter === 'trash' ? 'Trash is empty' : searchQuery ? 'No matching notes' : 'No notes here yet'}
-                    </h3>
-                    <p className="max-w-[240px] text-xs text-muted">
-                      {quickFilter === 'trash'
-                        ? 'Deleted notes stay here for 30 days.'
-                        : 'Tap + to capture a quick thought, checklist, or markdown note.'}
-                    </p>
-                    {quickFilter !== 'trash' && (
-                      <button type="button" onClick={() => void handleQuickCreate()} className="nf-btn nf-btn-primary nf-btn-sm mt-1">
-                        <Plus className="h-4 w-4" /> New note
+        <div ref={scrollRef} data-nf-scroll onScroll={handleListScroll} className="flex-1 overflow-y-auto px-4 pb-32 pt-1 md:pb-6">
+          <RevealScope revealKey={revealKey}>
+            <div key={activeTab}>
+              {isNotes && (
+                <div className="space-y-2.5 pt-1">
+                  {quickFilter === 'trash' && trashedNotes.length > 0 && (
+                    <div className="nf-card flex items-center justify-between p-3 text-xs">
+                      <span className="text-muted">Trash empties automatically after 30 days.</span>
+                      <button
+                        type="button"
+                        onClick={() => void animateExit(trashedNotes.map(n => `note:${n.id}`)).then(() => emptyTrash())}
+                        className="font-semibold hover:underline"
+                        style={{ color: 'var(--danger)' }}
+                      >
+                        Empty trash
                       </button>
-                    )}
-                  </div>
-                ) : (
-                  <div key={`${layout}-${groupBy}`} className="nf-fade-in">
-                    <NotesList
-                      notes={filteredNotes}
-                      layout={layout}
-                      groupBy={groupBy}
-                      sortOrder={sortOrder}
-                      sections={sections}
-                      activeNoteId={activeNoteId}
-                      dark={resolvedDark}
-                      vaultUnlocked={pinUnlocked}
-                      isTrash={quickFilter === 'trash'}
-                      collapsedGroups={collapsedGroups}
-                      onToggleGroup={toggleGroup}
-                      onSelect={id => {
-                        if (quickFilter !== 'trash') handleSelectNote(id);
-                      }}
-                      onRestore={id => restoreNote(id)}
-                      onPermanentDelete={id => void permanentlyDeleteNote(id)}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
+                    </div>
+                  )}
 
-            {activeTab === 'folders' && (
-              <FoldersView
-                onOpenFolder={sectionId => {
-                  setActiveSectionId(sectionId);
-                  setActiveTag(null);
-                  setQuickFilter('all');
-                  setActiveTab('notes');
-                }}
-              />
-            )}
+                  {isLoading && filteredNotes.length === 0 ? (
+                    <div className="space-y-2.5">
+                      {[1, 2, 3].map(n => (
+                        <div key={n} className="h-24 animate-pulse rounded-xl bg-elevated" />
+                      ))}
+                    </div>
+                  ) : filteredNotes.length === 0 ? (
+                    <div className="nf-card nf-float-in flex flex-col items-center gap-2.5 p-8 text-center">
+                      <span className="nf-tile h-12 w-12 rounded-xl">
+                        <StickyNote className="h-6 w-6" />
+                      </span>
+                      <h3 className="text-base font-semibold text-ink">
+                        {quickFilter === 'trash' ? 'Trash is empty' : searchQuery ? 'No matching notes' : 'No notes here yet'}
+                      </h3>
+                      <p className="max-w-[240px] text-xs text-muted">
+                        {quickFilter === 'trash'
+                          ? 'Deleted notes stay here for 30 days.'
+                          : 'Tap + to capture a quick thought, checklist, or markdown note.'}
+                      </p>
+                      {quickFilter !== 'trash' && (
+                        <button type="button" onClick={() => void handleQuickCreate()} className="nf-btn nf-btn-primary nf-btn-sm mt-1">
+                          <Plus className="h-4 w-4" /> New note
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div key={`${layout}-${groupBy}`} ref={listWrapRef}>
+                      <NotesList
+                        notes={filteredNotes}
+                        layout={layout}
+                        groupBy={groupBy}
+                        sortOrder={sortOrder}
+                        sections={sections}
+                        activeNoteId={activeNoteId}
+                        dark={resolvedDark}
+                        vaultUnlocked={pinUnlocked}
+                        isTrash={quickFilter === 'trash'}
+                        collapsedGroups={collapsedGroups}
+                        onToggleGroup={toggleGroup}
+                        onSelect={id => {
+                          if (quickFilter !== 'trash') handleSelectNote(id);
+                        }}
+                        placementAnimations={searchQuery.trim() === revealSearch}
+                        onRestore={id => void animateExit([`note:${id}`]).then(() => restoreNote(id))}
+                        onPermanentDelete={id => void animateExit([`note:${id}`]).then(() => permanentlyDeleteNote(id))}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
 
-            {activeTab === 'tags' && (
-              <TagsView
-                onOpenTag={tag => {
-                  setActiveTag(tag);
-                  setActiveSectionId(null);
-                  setQuickFilter('all');
-                  setActiveTab('notes');
-                }}
-              />
-            )}
+              {activeTab === 'folders' && (
+                <FoldersView
+                  onOpenFolder={sectionId => {
+                    setActiveSectionId(sectionId);
+                    setActiveTag(null);
+                    setQuickFilter('all');
+                    switchTab('notes');
+                  }}
+                />
+              )}
 
-            {activeTab === 'locked' && (
-              <LockedView
-                onSelectNote={handleSelectNote}
-                onRequestUnlock={() => setPinModal({ mode: 'unlock' })}
-                onRequestPinSetup={() => setPinModal({ mode: 'setup' })}
-                onCreateLockedNote={() => void handleQuickCreate({ locked: true })}
-              />
-            )}
+              {activeTab === 'tags' && (
+                <TagsView
+                  onOpenTag={tag => {
+                    setActiveTag(tag);
+                    setActiveSectionId(null);
+                    setQuickFilter('all');
+                    switchTab('notes');
+                  }}
+                />
+              )}
 
-            {activeTab === 'settings' && <SettingsView onRequestPinSetup={() => setPinModal({ mode: 'setup' })} />}
-          </div>
+              {activeTab === 'locked' && (
+                <LockedView
+                  onSelectNote={handleSelectNote}
+                  onRequestUnlock={() => setPinModal({ mode: 'unlock' })}
+                  onRequestPinSetup={() => setPinModal({ mode: 'setup' })}
+                  onCreateLockedNote={() => void handleQuickCreate({ locked: true })}
+                />
+              )}
+
+              {activeTab === 'settings' && <SettingsView onRequestPinSetup={() => setPinModal({ mode: 'setup' })} />}
+            </div>
+          </RevealScope>
         </div>
       </main>
 
       {activeTab !== 'settings' && (
-        <section className={`h-full min-w-0 flex-1 overflow-hidden ${mobileEditing ? 'flex flex-col' : 'hidden md:flex md:flex-col'}`}>
+        <section
+          ref={editorPaneRef}
+          className={`h-full min-w-0 flex-1 overflow-hidden ${
+            editorLeaving
+              ? 'pointer-events-none fixed inset-0 z-30 flex flex-col'
+              : mobileEditing
+                ? 'flex flex-col'
+                : 'hidden md:flex md:flex-col'
+          }`}
+        >
           {activeNote && !activeNote.deletedAt ? (
             <div key={activeNote.id} className="nf-editor-in h-full">
               <NoteEditor
                 note={activeNote}
-                onBack={() => setMobileEditing(false)}
+                onBack={closeEditor}
                 onRequestUnlock={() => setPinModal({ mode: 'unlock' })}
                 onRequestPinSetup={afterSetup => setPinModal({ mode: 'setup', afterSuccess: afterSetup })}
               />
             </div>
           ) : (
-            <div className="nf-view-in flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
+            <div className="nf-float-in flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
               <div className="nf-tile h-16 w-16 rounded-2xl">
                 <FilePlus2 className="h-8 w-8" />
               </div>
@@ -578,7 +735,7 @@ function NoteFlowShell() {
         activeTab={activeTab}
         badges={{ locked: lockedBadge }}
         minimized={navMinimized}
-        hidden={mobileEditing}
+        hidden={mobileEditing && !editorLeaving}
         onSelect={selectTab}
         onExpand={() => setNavMinimized(false)}
       />
@@ -602,6 +759,43 @@ function NoteFlowShell() {
   );
 }
 
+type AuthPhase = 'shown' | 'leaving' | 'gone';
+
+/** Sign-in fades/scales the auth screen out over the shell fading in; signing out fades the auth screen back in. */
+function SessionRoot() {
+  const { user } = useAuth();
+  const signedIn = !!user;
+  const [authPhase, setAuthPhase] = useState<AuthPhase>(signedIn ? 'gone' : 'shown');
+
+  useLayoutEffect(() => {
+    if (!signedIn) setAuthPhase('shown');
+    else setAuthPhase(p => (p === 'shown' ? (prefersReducedMotion() ? 'gone' : 'leaving') : p));
+  }, [signedIn]);
+
+  useEffect(() => {
+    if (authPhase !== 'leaving') return;
+    const t = window.setTimeout(() => setAuthPhase('gone'), 600);
+    return () => window.clearTimeout(t);
+  }, [authPhase]);
+
+  return (
+    <>
+      {signedIn && <NoteFlowShell enteringFromAuth={authPhase === 'leaving'} />}
+      {authPhase !== 'gone' && (
+        <div
+          className={`nf-auth-layer ${authPhase === 'leaving' ? 'nf-auth-out' : 'nf-auth-in'}`}
+          aria-hidden={authPhase === 'leaving'}
+          onAnimationEnd={e => {
+            if (e.target === e.currentTarget && authPhase === 'leaving') setAuthPhase('gone');
+          }}
+        >
+          <AuthScreen />
+        </div>
+      )}
+    </>
+  );
+}
+
 export function App() {
   const shareMatch = typeof window !== 'undefined' ? window.location.pathname.match(/^\/share\/([^/]+)\/?$/) : null;
 
@@ -612,7 +806,7 @@ export function App() {
       ) : (
         <AuthProvider>
           <NotesProvider>
-            <NoteFlowShell />
+            <SessionRoot />
           </NotesProvider>
         </AuthProvider>
       )}

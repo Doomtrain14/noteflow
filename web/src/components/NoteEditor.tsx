@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bold,
@@ -37,8 +37,13 @@ import { resolveFileUrl } from '../lib/pocketbase';
 import type { Block, FileBlock, Note, NoteColor, PhotoBlock, TextBlock } from '../types';
 import { formatRelativeTime } from '../utils/dates';
 import { formatFileSize, renderMarkdownHtml } from '../utils/markdown';
+import { NfMotion, prefersReducedMotion } from '../utils/motion';
+import { extractViewerPhotos } from '../utils/photoViewer';
 import { NOTE_TINTS, getNoteTintStyle } from '../utils/theme';
+import { animateExit, useFlip } from './BubbleReveal';
 import { Checkbox, Select, Switch } from './Controls';
+import { FadeImage } from './FadeImage';
+import { PhotoViewer } from './PhotoViewer';
 
 interface NoteEditorProps {
   note: Note;
@@ -110,13 +115,39 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
   const [copiedShare, setCopiedShare] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [viewerStart, setViewerStart] = useState<number | null>(null);
   const [focusedTextBlockId, setFocusedTextBlockId] = useState<string | null>(null);
 
   const saveTimerRef = useRef<number | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  const blockListRef = useRef<HTMLDivElement>(null);
+  const knownIds = useRef<Set<string> | null>(null);
+
+  useFlip(blockListRef, blocks.map(b => b.id).join(','), null);
+
+  // Blocks and list items added after the editor opened expand + fade in (~200 ms).
+  useLayoutEffect(() => {
+    const ids = blocks.flatMap(b => [b.id, ...(b.type === 'checklist' || b.type === 'bullet' ? b.items.map(i => i.id) : [])]);
+    const known = knownIds.current;
+    knownIds.current = new Set(ids);
+    const container = blockListRef.current;
+    if (!known || !container || prefersReducedMotion()) return;
+    for (const id of ids) {
+      if (known.has(id)) continue;
+      const el = container.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(id)}"]`);
+      el?.animate?.(
+        [
+          { opacity: 0, scale: '1 0.9', translate: '0px -6px', transformOrigin: '50% 0%' },
+          { opacity: 1, scale: '1 1', translate: '0px 0px', transformOrigin: '50% 0%' },
+        ],
+        { duration: 200, easing: NfMotion.easeOut }
+      );
+    }
+  }, [blocks]);
 
   useEffect(() => {
     if (!note.title && note.blocks.every(b => b.type === 'text' && !b.content)) {
@@ -168,8 +199,21 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
   }
 
   function removeBlock(blockId: string) {
-    const next = blocks.filter(b => b.id !== blockId);
+    const next = blocksRef.current.filter(b => b.id !== blockId);
     commitBlocks(next.length > 0 ? next : [{ id: makeId(), type: 'text', content: '' }], true);
+  }
+
+  /** Collapses + fades the block out, then removes it; the blocks below slide up (useFlip). */
+  function removeBlockAnimated(blockId: string) {
+    const el = blockListRef.current?.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(blockId)}"]`);
+    if (!el || typeof el.animate !== 'function' || prefersReducedMotion()) {
+      removeBlock(blockId);
+      return;
+    }
+    el.style.pointerEvents = 'none';
+    el.animate([{ opacity: 0, scale: '1 0.9', transformOrigin: '50% 0%' }], { duration: 160, easing: NfMotion.easeIn, fill: 'forwards' })
+      .finished.catch(() => undefined)
+      .then(() => removeBlock(blockId));
   }
 
   function addBlock(block: Block) {
@@ -290,6 +334,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
   }
 
   const tint = getNoteTintStyle(note.color, resolvedDark);
+  const viewerPhotos = extractViewerPhotos(blocks, resolveFileUrl);
   const shareUrl = note.shareToken ? `${window.location.origin}/share/${note.shareToken}` : '';
   const folderOptions = [{ value: '', label: 'Unfiled' }, ...sections.map(s => ({ value: s.id, label: s.name }))];
 
@@ -327,14 +372,16 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                 : undefined
             }
           >
-            {syncStatus === 'syncing' ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
-            ) : syncStatus === 'offline' ? (
-              <CloudOff className="h-3.5 w-3.5" />
-            ) : (
-              <Cloud className="h-3.5 w-3.5" style={{ color: 'var(--success)' }} />
-            )}
-            <span className="truncate">{statusLabel}</span>
+            <span key={syncStatus} className="nf-status-swap inline-flex min-w-0 items-center gap-1">
+              {syncStatus === 'syncing' ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+              ) : syncStatus === 'offline' ? (
+                <CloudOff className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Cloud className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--success)' }} />
+              )}
+              <span className="truncate">{statusLabel}</span>
+            </span>
           </span>
         </div>
 
@@ -387,7 +434,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
           </button>
           <button
             type="button"
-            onClick={() => void deleteNote(note.id)}
+            onClick={() => void animateExit([`note:${note.id}`]).then(() => deleteNote(note.id))}
             title="Move to trash"
             className="nf-icon-btn hover:!text-[color:var(--danger)]"
           >
@@ -518,11 +565,11 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
             </div>
           )}
 
-          <div className="space-y-3 pt-1">
+          <div ref={blockListRef} className="space-y-3 pt-1">
             {blocks.map(block => {
               if (block.type === 'text') {
                 return (
-                  <div key={block.id} className="group relative">
+                  <div key={block.id} data-block-id={block.id} className="group relative">
                     {previewMode ? (
                       <div
                         className="min-h-[40px] p-1 text-[15px] text-ink"
@@ -548,7 +595,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                     {blocks.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => removeBlock(block.id)}
+                        onClick={() => removeBlockAnimated(block.id)}
                         title="Remove block"
                         className="nf-icon-btn absolute -right-1 top-1 hidden h-7 w-7 group-hover:inline-flex"
                       >
@@ -563,7 +610,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                 const doneCount = block.items.filter(i => i.checked).length;
                 const pct = block.items.length ? (doneCount / block.items.length) * 100 : 0;
                 return (
-                  <div key={block.id} className="nf-card nf-view-in space-y-2 p-3.5">
+                  <div key={block.id} data-block-id={block.id} className="nf-card space-y-2 p-3.5">
                     <div className="flex items-center justify-between text-xs font-semibold text-muted">
                       <span className="inline-flex items-center gap-1.5">
                         <CheckSquare className="h-3.5 w-3.5 text-accent" />
@@ -581,7 +628,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                             Clear done
                           </button>
                         )}
-                        <button type="button" onClick={() => removeBlock(block.id)} className="nf-icon-btn h-6 w-6" aria-label="Remove checklist">
+                        <button type="button" onClick={() => removeBlockAnimated(block.id)} className="nf-icon-btn h-6 w-6" aria-label="Remove checklist">
                           <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
@@ -591,7 +638,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                     </div>
 
                     {block.items.map((item, idx) => (
-                      <div key={item.id} className="flex items-center gap-2.5">
+                      <div key={item.id} data-block-id={item.id} className="flex items-center gap-2.5">
                         <Checkbox
                           checked={item.checked}
                           ariaLabel={item.checked ? 'Mark incomplete' : 'Mark complete'}
@@ -634,9 +681,8 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                             }
                           }}
                           placeholder="To-do item…"
-                          className={`flex-1 bg-transparent text-[15px] transition-colors focus:outline-none ${
-                            item.checked ? 'text-muted line-through' : 'text-ink'
-                          }`}
+                          data-done={item.checked}
+                          className="nf-check-text flex-1 bg-transparent text-[15px] focus:outline-none"
                         />
                       </div>
                     ))}
@@ -660,17 +706,17 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
 
               if (block.type === 'bullet') {
                 return (
-                  <div key={block.id} className="nf-card nf-view-in space-y-2 p-3.5">
+                  <div key={block.id} data-block-id={block.id} className="nf-card space-y-2 p-3.5">
                     <div className="flex items-center justify-between text-xs font-semibold text-muted">
                       <span className="inline-flex items-center gap-1.5">
                         <List className="h-3.5 w-3.5 text-accent" /> Bullet list
                       </span>
-                      <button type="button" onClick={() => removeBlock(block.id)} className="nf-icon-btn h-6 w-6" aria-label="Remove bullet list">
+                      <button type="button" onClick={() => removeBlockAnimated(block.id)} className="nf-icon-btn h-6 w-6" aria-label="Remove bullet list">
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
                     {block.items.map((item, idx) => (
-                      <div key={item.id} className="flex items-center gap-2.5">
+                      <div key={item.id} data-block-id={item.id} className="flex items-center gap-2.5">
                         <span className="h-1.5 w-1.5 shrink-0 rounded-[2px] bg-accent" />
                         <input
                           type="text"
@@ -719,7 +765,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
 
               if (block.type === 'code') {
                 return (
-                  <div key={block.id} className="nf-card nf-view-in">
+                  <div key={block.id} data-block-id={block.id} className="nf-card">
                     <div
                       className="flex items-center justify-between rounded-t-lg border-b px-2.5 py-1.5 text-xs"
                       style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
@@ -732,7 +778,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                         onChange={lang => updateBlock(block.id, b => (b.type === 'code' ? { ...b, language: lang } : b), true)}
                         icon={<Code2 className="h-3.5 w-3.5 text-accent" />}
                       />
-                      <button type="button" onClick={() => removeBlock(block.id)} className="nf-icon-btn h-6 w-6" aria-label="Remove code block">
+                      <button type="button" onClick={() => removeBlockAnimated(block.id)} className="nf-icon-btn h-6 w-6" aria-label="Remove code block">
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
@@ -754,18 +800,20 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
               if (block.type === 'photo') {
                 const resolved = resolveFileUrl(block.url);
                 return (
-                  <div key={block.id} className="nf-card nf-view-in overflow-hidden">
+                  <div key={block.id} data-block-id={block.id} className="nf-card overflow-hidden">
                     {resolved && (
                       <div className="relative">
-                        <img
-                          src={resolved}
-                          alt={block.caption || 'Note photo'}
-                          onClick={() => setLightboxUrl(resolved)}
-                          className="max-h-[380px] w-full cursor-zoom-in object-cover"
-                        />
                         <button
                           type="button"
-                          onClick={() => removeBlock(block.id)}
+                          onClick={() => setViewerStart(Math.max(0, viewerPhotos.findIndex(p => p.id === block.id)))}
+                          aria-label={block.caption ? `Open photo: ${block.caption}` : 'Open photo'}
+                          className="nf-photo-open block w-full cursor-zoom-in"
+                        >
+                          <FadeImage src={resolved} alt={block.caption || 'Note photo'} className="max-h-[380px] w-full object-cover" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeBlockAnimated(block.id)}
                           aria-label="Remove photo"
                           className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-md bg-black/55 text-white backdrop-blur-sm transition-colors hover:bg-black/75"
                         >
@@ -790,7 +838,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
               if (block.type === 'file') {
                 const resolved = resolveFileUrl(block.url);
                 return (
-                  <div key={block.id} className="nf-card nf-view-in flex items-center justify-between gap-3 p-3">
+                  <div key={block.id} data-block-id={block.id} className="nf-card flex items-center justify-between gap-3 p-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <div className="nf-tile h-10 w-10">
                         <FileText className="h-5 w-5" />
@@ -804,7 +852,7 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
                       <a href={resolved} target="_blank" rel="noopener noreferrer" download={block.filename} className="nf-icon-btn" title="Download file">
                         <Download className="h-4 w-4" />
                       </a>
-                      <button type="button" onClick={() => removeBlock(block.id)} className="nf-icon-btn" aria-label="Remove attachment">
+                      <button type="button" onClick={() => removeBlockAnimated(block.id)} className="nf-icon-btn" aria-label="Remove attachment">
                         <X className="h-4 w-4" />
                       </button>
                     </div>
@@ -866,17 +914,8 @@ export function NoteEditor({ note, onBack, onRequestUnlock, onRequestPinSetup }:
       <input ref={photoInputRef} type="file" accept="image/*" multiple className="hidden" onChange={e => void handlePhotoUpload(e.target.files)} />
       <input ref={fileInputRef} type="file" multiple className="hidden" onChange={e => void handleFileUpload(e.target.files)} />
 
-      {lightboxUrl && (
-        <div
-          onClick={() => setLightboxUrl(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
-          style={{ animation: 'nf-view-in 200ms ease both' }}
-        >
-          <button type="button" onClick={() => setLightboxUrl(null)} className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-md bg-white/15 text-white">
-            <X className="h-5 w-5" />
-          </button>
-          <img src={lightboxUrl} alt="Attachment preview" className="nf-rise-in max-h-[90vh] max-w-[92vw] rounded-lg object-contain" />
-        </div>
+      {viewerStart !== null && viewerPhotos.length > 0 && (
+        <PhotoViewer photos={viewerPhotos} initialIndex={viewerStart} onClose={() => setViewerStart(null)} />
       )}
     </div>
   );

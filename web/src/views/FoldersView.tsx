@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Check, ChevronRight, Folder, FolderPlus, Inbox, Pencil, Trash2, X } from 'lucide-react';
+import { Reveal, animateExit, useFlip, useRevealKey } from '../components/BubbleReveal';
 import { useNotes } from '../context/NotesContext';
 
 interface FoldersViewProps {
@@ -11,6 +12,8 @@ export function FoldersView({ onOpenFolder }: FoldersViewProps) {
   const [newName, setNewName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const listRef = useRef<HTMLDivElement>(null);
+  useFlip(listRef, sections.map(s => s.id).join(','), useRevealKey());
 
   const unfiledCount = notes.filter(n => !n.sectionId).length;
 
@@ -43,27 +46,36 @@ export function FoldersView({ onOpenFolder }: FoldersViewProps) {
         </button>
       </form>
 
-      <div className="space-y-2">
-        <button type="button" onClick={() => onOpenFolder(null)} className="nf-card nf-card-interactive flex w-full items-center justify-between p-3 text-left">
-          <div className="flex items-center gap-3">
-            <span className="nf-tile h-10 w-10">
-              <Inbox className="h-5 w-5" />
-            </span>
-            <div>
-              <p className="text-[15px] font-semibold text-ink">All notes</p>
-              <p className="text-xs text-muted">
-                {unfiledCount} unfiled · {notes.length} total
-              </p>
+      <div ref={listRef} className="space-y-2">
+        <Reveal itemKey="folder:__all" order={0}>
+          <button type="button" onClick={() => onOpenFolder(null)} className="nf-card nf-card-interactive flex w-full items-center justify-between p-3 text-left">
+            <div className="flex items-center gap-3">
+              <span className="nf-tile h-10 w-10">
+                <Inbox className="h-5 w-5" />
+              </span>
+              <div>
+                <p className="text-[15px] font-semibold text-ink">All notes</p>
+                <p className="text-xs text-muted">
+                  {unfiledCount} unfiled · {notes.length} total
+                </p>
+              </div>
             </div>
-          </div>
-          <ChevronRight className="h-4 w-4 text-muted" />
-        </button>
+            <ChevronRight className="h-4 w-4 text-muted" />
+          </button>
+        </Reveal>
 
-        {sections.map(sec => {
+        {sections.map((sec, i) => {
           const count = notes.filter(n => n.sectionId === sec.id).length;
           const isEditing = editingId === sec.id;
           return (
-            <div key={sec.id} className="nf-card nf-view-in flex items-center justify-between gap-2 p-3">
+            <Reveal
+              key={sec.id}
+              itemKey={`folder:${sec.id}`}
+              order={i + 1}
+              exitKey={`folder:${sec.id}`}
+              flipKey={`folder:${sec.id}`}
+              className="nf-card flex items-center justify-between gap-2 p-3"
+            >
               {isEditing ? (
                 <div className="flex flex-1 items-center gap-2">
                   <input
@@ -109,18 +121,23 @@ export function FoldersView({ onOpenFolder }: FoldersViewProps) {
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
-                    <button type="button" onClick={() => void deleteSection(sec.id)} title="Delete folder" className="nf-icon-btn hover:!text-[color:var(--danger)]">
+                    <button
+                      type="button"
+                      onClick={() => void animateExit([`folder:${sec.id}`]).then(() => deleteSection(sec.id))}
+                      title="Delete folder"
+                      className="nf-icon-btn hover:!text-[color:var(--danger)]"
+                    >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </>
               )}
-            </div>
+            </Reveal>
           );
         })}
 
         {sections.length === 0 && (
-          <div className="nf-card p-6 text-center text-sm text-muted">No folders yet. Create one above to organize notes.</div>
+          <div className="nf-card nf-float-in p-6 text-center text-sm text-muted">No folders yet. Create one above to organize notes.</div>
         )}
       </div>
     </div>

@@ -72,8 +72,8 @@ export function AuthScreen() {
             <img
               src="/noteflow-icon.svg"
               alt="NoteFlow"
-              className="h-[88px] w-[88px] rounded-[22px]"
-              style={{ boxShadow: resolvedDark ? 'none' : '0 6px 18px -6px rgba(15, 19, 26, 0.22)' }}
+              className="h-[88px] w-[88px]"
+              style={{ filter: resolvedDark ? 'none' : 'drop-shadow(0 6px 10px rgba(15, 19, 26, 0.18))' }}
             />
           </div>
           <h1 className="mt-4 text-[26px] font-bold tracking-[-0.03em] text-ink">NoteFlow</h1>

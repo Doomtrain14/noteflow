@@ -1,5 +1,7 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import type { ThemeMode } from '../types';
+import { prefersReducedMotion } from '../utils/motion';
 import { DEFAULT_ACCENT } from '../utils/theme';
 
 interface ThemeCtx {
@@ -34,6 +36,25 @@ function readAccentHex(): string {
   return DEFAULT_ACCENT;
 }
 
+type ViewTransitionDocument = Document & { startViewTransition?: (update: () => void) => unknown };
+
+/** Theme / accent switches cross-fade (~200 ms) instead of snapping. */
+function fadeColors(update: () => void) {
+  if (typeof document === 'undefined' || prefersReducedMotion()) {
+    update();
+    return;
+  }
+  const doc = document as ViewTransitionDocument;
+  if (typeof doc.startViewTransition === 'function') {
+    doc.startViewTransition(() => flushSync(update));
+    return;
+  }
+  const root = document.documentElement;
+  root.classList.add('nf-color-fade');
+  update();
+  window.setTimeout(() => root.classList.remove('nf-color-fade'), 260);
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>(readThemeMode);
   const [accentHex, setAccentHexState] = useState<string>(readAccentHex);
@@ -50,7 +71,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const resolvedDark = themeMode === 'dark' || (themeMode === 'system' && systemDark);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', resolvedDark ? 'dark' : 'light');
     document.documentElement.style.setProperty('--accent', accentHex);
     const meta = document.querySelector('meta[name="theme-color"]');
@@ -58,7 +79,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [resolvedDark, accentHex]);
 
   function setThemeMode(mode: ThemeMode) {
-    setThemeModeState(mode);
+    if (mode !== themeMode) fadeColors(() => setThemeModeState(mode));
     try {
       localStorage.setItem(THEME_KEY, mode);
     } catch {
@@ -67,7 +88,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }
 
   function setAccentHex(hex: string) {
-    setAccentHexState(hex);
+    if (hex !== accentHex) fadeColors(() => setAccentHexState(hex));
     try {
       localStorage.setItem(ACCENT_KEY, hex);
     } catch {

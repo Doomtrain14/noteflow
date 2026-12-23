@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Delete, Lock, ShieldCheck, X } from 'lucide-react';
 import { ChoiceChips } from './Controls';
+import { prefersReducedMotion } from '../utils/motion';
 
 interface PinModalProps {
   mode: 'unlock' | 'setup';
@@ -18,12 +19,26 @@ export function PinModal({ mode, expectedLength = 4, title, subtitle, onSubmit, 
   const [error, setError] = useState('');
   const [shake, setShake] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
 
   const activeLen = mode === 'unlock' ? (expectedLength === 6 ? 6 : 4) : Number(targetLen);
 
+  /** Scrim fades and the dialog scales back to 0.94 before the parent unmounts it. */
+  function requestClose() {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    if (prefersReducedMotion()) {
+      onClose();
+      return;
+    }
+    setClosing(true);
+    window.setTimeout(onClose, 160);
+  }
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') requestClose();
       if (/^[0-9]$/.test(e.key)) void handleDigit(e.key);
       if (e.key === 'Backspace') setPin(p => p.slice(0, -1));
     };
@@ -56,7 +71,7 @@ export function PinModal({ mode, expectedLength = 4, title, subtitle, onSubmit, 
     setBusy(true);
     try {
       const ok = await onSubmit(next);
-      if (ok) onClose();
+      if (ok) requestClose();
       else fail('Incorrect PIN. Please try again.');
     } catch (err) {
       fail(err instanceof Error ? err.message : 'Failed to verify PIN.');
@@ -77,14 +92,13 @@ export function PinModal({ mode, expectedLength = 4, title, subtitle, onSubmit, 
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[3px]"
-      style={{ animation: 'nf-view-in 200ms ease both' }}
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[3px] ${closing ? 'nf-scrim-out pointer-events-none' : 'nf-scrim-in'}`}
       onMouseDown={e => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) requestClose();
       }}
     >
-      <div className="nf-dialog nf-rise-in w-full max-w-[340px] rounded-[20px] p-6 text-center">
-        <button type="button" onClick={onClose} aria-label="Close" className="nf-icon-btn absolute right-3 top-3">
+      <div className={`nf-dialog w-full max-w-[340px] rounded-[20px] p-6 text-center ${closing ? 'nf-dialog-out' : 'nf-dialog-in'}`}>
+        <button type="button" onClick={requestClose} aria-label="Close" className="nf-icon-btn absolute right-3 top-3">
           <X className="h-4 w-4" />
         </button>
 

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Check, Cloud, CloudOff, KeyRound, Lock, LogOut, Monitor, Moon, Palette, RefreshCw, Server, Sun, Image as ImageIcon } from 'lucide-react';
+import { Reveal } from '../components/BubbleReveal';
 import { ChoiceChips, Switch } from '../components/Controls';
 import { ServerPicker } from '../components/ServerPicker';
 import { useAuth } from '../context/AuthContext';
@@ -12,9 +13,21 @@ interface SettingsViewProps {
   onRequestPinSetup: () => void;
 }
 
-function Section({ icon, title, subtitle, children }: { icon: ReactNode; title: string; subtitle?: string; children: ReactNode }) {
+function Section({
+  icon,
+  title,
+  subtitle,
+  order,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  subtitle?: string;
+  order: number;
+  children: ReactNode;
+}) {
   return (
-    <section className="nf-card nf-view-in space-y-4 p-4">
+    <Reveal as="section" variant="subtle" itemKey={`settings:${title}`} order={order} className="nf-card space-y-4 p-4">
       <div className="flex items-center gap-2.5">
         <span className="nf-tile h-8 w-8">{icon}</span>
         <div>
@@ -23,7 +36,7 @@ function Section({ icon, title, subtitle, children }: { icon: ReactNode; title: 
         </div>
       </div>
       {children}
-    </section>
+    </Reveal>
   );
 }
 
@@ -50,7 +63,7 @@ export function SettingsView({ onRequestPinSetup }: SettingsViewProps) {
 
   return (
     <div className="mx-auto max-w-[640px] space-y-3 pb-8">
-      <div className="nf-card nf-view-in flex items-center justify-between gap-3 p-4">
+      <Reveal variant="subtle" itemKey="settings:account" order={0} className="nf-card flex items-center justify-between gap-3 p-4">
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent text-base font-bold text-white">
             {(user?.username || user?.email || 'U').slice(0, 2).toUpperCase()}
@@ -63,9 +76,9 @@ export function SettingsView({ onRequestPinSetup }: SettingsViewProps) {
         <button type="button" onClick={logout} className="nf-btn nf-btn-danger nf-btn-sm">
           <LogOut className="h-4 w-4" /> Sign out
         </button>
-      </div>
+      </Reveal>
 
-      <Section icon={<Palette className="h-4 w-4" />} title="Appearance" subtitle="Gallery Daylight and One Dark Pro with 9 accents.">
+      <Section icon={<Palette className="h-4 w-4" />} order={1} title="Appearance" subtitle="Gallery Daylight and One Dark Pro with 9 accents.">
         <ChoiceChips<ThemeMode>
           ariaLabel="Theme"
           value={themeMode}
@@ -105,6 +118,7 @@ export function SettingsView({ onRequestPinSetup }: SettingsViewProps) {
 
       <Section
         icon={<Lock className="h-4 w-4" />}
+        order={2}
         title="Note lock & vault PIN"
         subtitle={hasPinCode ? 'Your vault PIN is active and synced across devices.' : 'No vault PIN configured yet.'}
       >
@@ -123,7 +137,7 @@ export function SettingsView({ onRequestPinSetup }: SettingsViewProps) {
         </div>
       </Section>
 
-      <Section icon={<ImageIcon className="h-4 w-4" />} title="Photo upload quality">
+      <Section icon={<ImageIcon className="h-4 w-4" />} order={3} title="Photo upload quality">
         <ChoiceChips<ImageCompression>
           ariaLabel="Photo upload quality"
           value={imageCompression}
@@ -137,7 +151,7 @@ export function SettingsView({ onRequestPinSetup }: SettingsViewProps) {
         />
       </Section>
 
-      <Section icon={<Server className="h-4 w-4" />} title="Server & sync" subtitle={`Signed in to ${serverLabel}`}>
+      <Section icon={<Server className="h-4 w-4" />} order={4} title="Server & sync" subtitle={`Signed in to ${serverLabel}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span
             className="nf-chip h-7 px-2.5"

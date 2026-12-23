@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
+import { NfMotion, prefersReducedMotion } from '../utils/motion';
 
 /* ── Switch (Material 3) ─────────────────────────────────────────────────────────── */
 
@@ -61,14 +62,22 @@ interface CheckboxProps {
 }
 
 export function Checkbox({ checked, onToggle, ariaLabel, size = 18 }: CheckboxProps) {
+  const ref = useRef<HTMLButtonElement>(null);
   return (
     <button
+      ref={ref}
       type="button"
       role="checkbox"
       aria-checked={checked}
       aria-label={ariaLabel}
       data-checked={checked}
-      onClick={onToggle}
+      onClick={() => {
+        const el = ref.current;
+        if (el && typeof el.animate === 'function' && !prefersReducedMotion()) {
+          el.animate([{ scale: '1' }, { scale: '1.18', offset: 0.4 }, { scale: '1' }], { duration: 220, easing: NfMotion.easeOut });
+        }
+        onToggle();
+      }}
       className="nf-checkbox"
       style={{ width: size, height: size }}
     >
@@ -184,22 +193,41 @@ export function DropdownMenu({
   title,
 }: DropdownMenuProps) {
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [active, setActive] = useState(0);
   const [pos, setPos] = useState<MenuPosition | null>(null);
   const [triggerWidth, setTriggerWidth] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const exitAnim = useRef<Animation | null>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const menuId = useId();
   const items = sections.flatMap(s => s.items);
 
   const close = useCallback((focusTrigger: boolean) => {
-    setOpen(false);
-    setPos(null);
     if (focusTrigger) triggerRef.current?.focus();
+    const menu = menuRef.current;
+    const finish = () => {
+      exitAnim.current = null;
+      setOpen(false);
+      setPos(null);
+      setClosing(false);
+    };
+    if (!menu || typeof menu.animate !== 'function' || prefersReducedMotion()) {
+      finish();
+      return;
+    }
+    if (exitAnim.current) return;
+    setClosing(true);
+    const anim = menu.animate([{ opacity: 0, scale: '0.96' }], { duration: 110, easing: NfMotion.easeIn, fill: 'forwards' });
+    exitAnim.current = anim;
+    anim.finished.then(finish, () => {});
   }, []);
 
   function openMenu(preferLast = false) {
+    exitAnim.current?.cancel();
+    exitAnim.current = null;
+    setClosing(false);
     const checkedIndex = items.findIndex(i => i.checked);
     setActive(checkedIndex >= 0 ? checkedIndex : preferLast ? items.length - 1 : 0);
     setTriggerWidth(triggerRef.current?.getBoundingClientRect().width ?? 0);
@@ -293,9 +321,9 @@ export function DropdownMenu({
         aria-label={ariaLabel}
         title={title}
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={open && !closing}
         aria-controls={open ? menuId : undefined}
-        onClick={() => (open ? close(false) : openMenu())}
+        onClick={() => (open && !closing ? close(false) : openMenu())}
         onKeyDown={onTriggerKeyDown}
         className={triggerClassName}
         style={triggerStyle}
@@ -318,6 +346,7 @@ export function DropdownMenu({
               maxHeight: pos?.maxHeight,
               transformOrigin: pos?.origin,
               visibility: pos ? 'visible' : 'hidden',
+              pointerEvents: closing ? 'none' : undefined,
             }}
           >
             {sections.map((section, si) => (

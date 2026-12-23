@@ -39,7 +39,16 @@
 
   --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
   --ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
+
+  /* NfMotion springs — replaced at startup by sampled linear() curves (utils/motion.ts installMotionTokens). */
+  --nf-ease-snappy: cubic-bezier(0.25, 1, 0.5, 1);
+  --nf-dur-snappy: 260ms;
+  --nf-ease-bouncy: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --nf-dur-bouncy: 420ms;
+  --nf-ease-strip: cubic-bezier(0.3, 1.25, 0.5, 1);
+  --nf-dur-strip: 260ms;
 
   --shadow-card: 0 1px 2px rgba(15, 19, 26, 0.04);
   --shadow-card-hover: 0 6px 18px -8px rgba(15, 19, 26, 0.16), 0 1px 2px rgba(15, 19, 26, 0.05);
@@ -159,7 +168,8 @@ button {
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-card);
   box-shadow: var(--shadow-card);
-  transition: transform 200ms var(--ease-out), border-color 160ms ease, box-shadow 200ms ease, background-color 200ms ease;
+  transition: scale var(--nf-dur-snappy) var(--nf-ease-snappy), opacity 150ms ease, border-color 160ms ease, box-shadow 200ms ease,
+    background-color 200ms ease;
 }
 
 .nf-card-interactive {
@@ -172,7 +182,9 @@ button {
 }
 
 .nf-card-interactive:active {
-  transform: scale(0.99);
+  scale: 0.97;
+  opacity: 0.9;
+  transition-duration: 90ms;
 }
 
 .nf-tile {
@@ -206,12 +218,13 @@ button {
   white-space: nowrap;
   user-select: none;
   border: 1px solid transparent;
-  transition: transform 260ms var(--ease-spring), background-color 160ms ease, border-color 160ms ease, opacity 160ms ease,
+  transition: scale var(--nf-dur-snappy) var(--nf-ease-snappy), background-color 160ms ease, border-color 160ms ease, opacity 150ms ease,
     color 160ms ease;
 }
 
 .nf-btn:active:not(:disabled) {
-  transform: scale(0.97);
+  scale: 0.97;
+  opacity: 0.88;
   transition-duration: 90ms;
 }
 
@@ -264,7 +277,7 @@ button {
   height: 36px;
   border-radius: var(--r-lg);
   color: var(--muted);
-  transition: background-color 150ms ease, color 150ms ease, transform 220ms var(--ease-spring);
+  transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease, scale var(--nf-dur-snappy) var(--nf-ease-snappy);
 }
 
 .nf-icon-btn:hover {
@@ -272,8 +285,10 @@ button {
   color: var(--ink);
 }
 
-.nf-icon-btn:active {
-  transform: scale(0.92);
+.nf-icon-btn:active:not(:disabled) {
+  scale: 0.96;
+  opacity: 0.85;
+  transition-duration: 90ms;
 }
 
 .nf-icon-btn[data-active='true'],
@@ -294,7 +309,8 @@ button {
   background: var(--bg-surface);
   color: var(--ink);
   border: 1px solid var(--border-strong);
-  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 260ms var(--ease-spring);
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease,
+    scale var(--nf-dur-snappy) var(--nf-ease-snappy);
 }
 
 .nf-square-btn:hover {
@@ -302,7 +318,8 @@ button {
 }
 
 .nf-square-btn:active {
-  transform: scale(0.94);
+  scale: 0.96;
+  opacity: 0.85;
   transition-duration: 90ms;
 }
 
@@ -371,11 +388,18 @@ button {
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
-  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, padding 220ms var(--ease-out);
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, padding 220ms var(--ease-out), opacity 150ms ease,
+    scale var(--nf-dur-snappy) var(--nf-ease-snappy);
 }
 
 .nf-filter-chip:hover {
   background: var(--state-hover);
+}
+
+.nf-filter-chip:active {
+  scale: 0.96;
+  opacity: 0.85;
+  transition-duration: 90ms;
 }
 
 .nf-filter-chip[data-selected='true'] {
@@ -522,7 +546,14 @@ button {
   border: 1px solid var(--border-strong);
   color: var(--ink);
   font-weight: 600;
-  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, opacity 150ms ease,
+    scale var(--nf-dur-snappy) var(--nf-ease-snappy);
+}
+
+.nf-select:active {
+  scale: 0.97;
+  opacity: 0.88;
+  transition-duration: 90ms;
 }
 
 .nf-select:hover {
@@ -573,7 +604,7 @@ button {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-pop);
-  animation: nf-menu-in 180ms var(--ease-out) both;
+  animation: nf-menu-in 160ms var(--ease-out) both;
 }
 
 [data-theme='dark'] .nf-menu {
@@ -609,7 +640,13 @@ button {
   text-align: left;
   white-space: nowrap;
   outline: none;
-  transition: background-color 120ms ease;
+  transition: background-color 120ms ease, opacity 150ms ease, scale var(--nf-dur-snappy) var(--nf-ease-snappy);
+}
+
+.nf-menu-item:active {
+  scale: 0.97;
+  opacity: 0.85;
+  transition-duration: 90ms;
 }
 
 .nf-menu-item:hover,
@@ -717,11 +754,13 @@ button {
   gap: 2px;
   border-radius: 22px;
   color: var(--muted);
-  transition: color 200ms ease, transform 140ms var(--ease-out);
+  transition: color 200ms ease, opacity 150ms ease, scale var(--nf-dur-snappy) var(--nf-ease-snappy);
 }
 
 .nf-tab-btn:active {
-  transform: scale(0.92);
+  scale: 0.96;
+  opacity: 0.85;
+  transition-duration: 90ms;
 }
 
 .nf-tab-btn[data-active='true'] {
@@ -782,6 +821,12 @@ button {
   align-items: center;
   justify-content: center;
   border-radius: 16px;
+  transition: scale var(--nf-dur-snappy) var(--nf-ease-snappy);
+}
+
+.nf-rail-item:active .nf-rail-pill {
+  scale: 0.96;
+  transition-duration: 90ms;
 }
 
 .nf-rail-pill::before {
@@ -838,6 +883,7 @@ button {
 /* ── Collapsing header + collapsible groups ─────────────────────────────────────── */
 .nf-collapse {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr;
   transition: grid-template-rows 350ms var(--ease-out), opacity 260ms ease, visibility 0s;
 }
@@ -886,11 +932,18 @@ button {
   border-radius: var(--r-md);
   color: var(--ink);
   text-align: left;
-  transition: background-color 150ms ease;
+  transition: background-color 150ms ease, opacity 150ms ease, scale var(--nf-dur-snappy) var(--nf-ease-snappy);
 }
 
 .nf-group-header:hover {
   background: var(--state-hover);
+}
+
+.nf-group-header:active,
+.nf-timeline-pill:active {
+  scale: 0.97;
+  opacity: 0.85;
+  transition-duration: 90ms;
 }
 
 .nf-group-chevron {
@@ -947,7 +1000,7 @@ button {
   color: var(--ink);
   font-size: 12px;
   font-weight: 700;
-  transition: background-color 150ms ease;
+  transition: background-color 150ms ease, opacity 150ms ease, scale var(--nf-dur-snappy) var(--nf-ease-snappy);
 }
 
 .nf-timeline-pill:hover {
@@ -1100,7 +1153,7 @@ button {
 @keyframes nf-menu-in {
   from {
     opacity: 0;
-    transform: scale(0.94);
+    transform: scale(0.92);
   }
   to {
     opacity: 1;
@@ -1141,12 +1194,77 @@ button {
 
 @keyframes nf-slide-in {
   from {
-    opacity: 0.4;
-    transform: translateX(24%);
+    opacity: 0;
+    translate: 30% 0;
   }
   to {
     opacity: 1;
-    transform: none;
+    translate: none;
+  }
+}
+
+@keyframes nf-pane-in {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+  to {
+    opacity: 1;
+    translate: none;
+  }
+}
+
+@keyframes nf-float-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+  to {
+    opacity: 1;
+    translate: none;
+  }
+}
+
+@keyframes nf-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes nf-dialog-scale {
+  from {
+    scale: 0.94;
+  }
+  to {
+    scale: none;
+  }
+}
+
+@keyframes nf-dialog-out {
+  to {
+    opacity: 0;
+    scale: 0.94;
+  }
+}
+
+@keyframes nf-auth-in {
+  from {
+    opacity: 0;
+    scale: 0.98;
+  }
+  to {
+    opacity: 1;
+    scale: none;
+  }
+}
+
+@keyframes nf-auth-out {
+  to {
+    opacity: 0;
+    scale: 0.98;
   }
 }
 
@@ -1186,10 +1304,379 @@ button {
   animation: nf-rise-in 380ms var(--ease-spring) both;
 }
 
+.nf-float-in {
+  animation: nf-float-in 300ms var(--ease-out) backwards;
+}
+
+.nf-status-swap {
+  animation: nf-fade-in 150ms ease-out backwards;
+}
+
+.nf-img-fade {
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.nf-img-fade[data-loaded='true'] {
+  opacity: 1;
+}
+
+/* Push: the editor slides in 30% from the right and fades (phones); the desktop pane rises 12px. */
 @media (max-width: 767px) {
   .nf-editor-in {
-    animation: nf-slide-in 340ms var(--ease-out) both;
+    animation: nf-slide-in 280ms var(--ease-emphasized) backwards;
   }
+}
+
+@media (min-width: 768px) {
+  .nf-editor-in {
+    animation: nf-pane-in 240ms var(--ease-out) backwards;
+  }
+}
+
+/* Dialogs: scrim fades, the sheet scales 0.94 → 1 with the snappy spring. */
+.nf-scrim-in {
+  animation: nf-fade-in 200ms ease-out both;
+}
+
+.nf-scrim-out {
+  animation: nf-fade-out 160ms var(--ease-in) both;
+}
+
+.nf-dialog-in {
+  animation: nf-dialog-scale var(--nf-dur-snappy) var(--nf-ease-snappy) backwards, nf-fade-in 180ms ease-out backwards;
+}
+
+.nf-dialog-out {
+  animation: nf-dialog-out 150ms var(--ease-in) forwards;
+}
+
+
+
+/* Checklist items: strike-through and muted colour fade in instead of snapping. */
+.nf-check-text {
+  color: var(--ink);
+  text-decoration-line: line-through;
+  text-decoration-color: transparent;
+  transition: color 150ms ease, text-decoration-color 150ms ease;
+}
+
+.nf-check-text[data-done='true'] {
+  color: var(--muted);
+  text-decoration-color: currentColor;
+}
+
+.nf-photo-open {
+  transition: opacity 150ms ease, scale var(--nf-dur-snappy) var(--nf-ease-snappy);
+}
+
+.nf-photo-open:active {
+  scale: 0.985;
+  opacity: 0.9;
+  transition-duration: 90ms;
+}
+
+.nf-search > svg {
+  transition: color 150ms ease;
+}
+
+.nf-search:focus-within > svg {
+  color: var(--accent);
+}
+
+/* Auth ⇄ app hand-off. */
+.nf-auth-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow-y: auto;
+  background: var(--bg-canvas);
+}
+
+.nf-auth-in {
+  animation: nf-auth-in 240ms var(--ease-out) backwards;
+}
+
+.nf-auth-out {
+  pointer-events: none;
+  animation: nf-auth-out 220ms var(--ease-in) forwards;
+}
+
+.nf-shell-in {
+  animation: nf-fade-in 260ms ease-out backwards;
+}
+
+/* Theme / accent switches cross-fade (View Transitions, or colour transitions as a fallback). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 200ms;
+}
+
+.nf-color-fade,
+.nf-color-fade *,
+.nf-color-fade *::before,
+.nf-color-fade *::after {
+  transition: background-color 200ms ease, color 200ms ease, border-color 200ms ease, box-shadow 200ms ease, fill 200ms ease,
+    stroke 200ms ease !important;
+}
+
+/* ── Photo viewer (Piks lightbox) — always dark ─────────────────────────────────── */
+.nf-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  overflow: hidden;
+  color: #ffffff;
+  user-select: none;
+  -webkit-user-select: none;
+  overscroll-behavior: contain;
+}
+
+.nf-viewer[data-closing='true'] {
+  pointer-events: none;
+}
+
+.nf-viewer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: #000000;
+}
+
+.nf-viewer-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  transform-origin: 50% 50%;
+  cursor: default;
+}
+
+.nf-viewer[data-zoomed='true'] .nf-viewer-stage {
+  cursor: grab;
+}
+
+.nf-viewer[data-zoomed='true'] .nf-viewer-stage:active {
+  cursor: grabbing;
+}
+
+.nf-viewer-track {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+
+.nf-viewer-page {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+}
+
+.nf-viewer-zoom {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: 50% 50%;
+}
+
+.nf-viewer-img {
+  display: block;
+  max-width: none;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+  -webkit-user-drag: none;
+}
+
+.nf-viewer-img:not([data-loaded='true']) {
+  position: absolute;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.nf-viewer-img[data-loaded='true'] {
+  opacity: 1;
+}
+
+.nf-viewer-placeholder {
+  position: absolute;
+  display: flex;
+  width: min(88%, 560px);
+  max-height: 70%;
+  aspect-ratio: 4 / 3;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: #1e2228;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.nf-viewer-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.nf-viewer-chrome {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.nf-viewer-chrome[data-visible='false'] {
+  opacity: 0;
+}
+
+.nf-viewer-chrome[data-visible='true'] .nf-viewer-hit {
+  pointer-events: auto;
+}
+
+.nf-viewer-top {
+  top: 0;
+  padding: max(12px, env(safe-area-inset-top)) 12px 0;
+}
+
+.nf-viewer-bottom {
+  bottom: 0;
+  padding: 0 0 calc(env(safe-area-inset-bottom) + 12px);
+}
+
+.nf-viewer-glass {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.35);
+  color: #ffffff;
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+}
+
+.nf-viewer-close {
+  display: flex;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  transition: background-color 150ms ease, opacity 150ms ease, scale var(--nf-dur-snappy) var(--nf-ease-snappy);
+}
+
+.nf-viewer-close:hover {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.nf-viewer-close:active {
+  scale: 0.94;
+  opacity: 0.85;
+  transition-duration: 90ms;
+}
+
+.nf-viewer-counter {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.nf-viewer-caption {
+  display: -webkit-box;
+  max-width: min(640px, calc(100% - 24px));
+  overflow: hidden;
+  padding: 8px 16px;
+  border-radius: 12px;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: center;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+  animation: nf-fade-in 180ms ease-out backwards;
+}
+
+/* Piks film strip: 56px frame, #14161B @ 78 %, active tile grows 38×40 → 50×44 with an accent ring. */
+.nf-strip-frame {
+  display: flex;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  height: 56px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  background: rgba(20, 22, 27, 0.78);
+}
+
+.nf-strip {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+.nf-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.nf-strip-tile {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 40px;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 7px;
+  background: #2c313a;
+  opacity: 0.58;
+  transition: width var(--nf-dur-strip) var(--nf-ease-strip), height var(--nf-dur-strip) var(--nf-ease-strip), opacity 160ms ease,
+    scale var(--nf-dur-snappy) var(--nf-ease-snappy);
+}
+
+.nf-strip-tile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+  transition: box-shadow 160ms ease;
+}
+
+.nf-strip-tile[data-active='true'] {
+  width: 50px;
+  height: 44px;
+  opacity: 1;
+}
+
+.nf-strip-tile[data-active='true']::after {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.nf-strip-tile:active {
+  scale: 0.94;
+  transition-duration: 90ms;
+}
+
+.nf-strip-tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
 }
 
 /* ── Markdown preview ───────────────────────────────────────────────────────────── */
@@ -1236,7 +1723,15 @@ button {
   *::before,
   *::after {
     animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
     transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 
   /* Ambient loops stay still instead of spinning through 1 ms iterations. */
