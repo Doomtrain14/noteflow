@@ -6,22 +6,83 @@ struct APIError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// Server-assigned timestamps returned by a create/update request.
+struct RecordStamp: Equatable {
+    let id: String
+    let created: String
+    let updated: String
+}
+
+/// Classifies transport errors so only genuine connectivity problems flip the app offline.
+enum NetworkFailure {
+    static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
+    }
+
+    static func isConnectivity(_ error: Error) -> Bool {
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost,
+                 .timedOut, .dnsLookupFailed, .internationalRoamingOff, .dataNotAllowed, .callIsActive,
+                 .cannotLoadFromNetwork:
+                return true
+            default:
+                return false
+            }
+        }
+        let ns = error as NSError
+        guard ns.domain == NSURLErrorDomain else { return false }
+        let codes: [Int] = [
+            NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorCannotFindHost,
+            NSURLErrorCannotConnectToHost, NSURLErrorTimedOut, NSURLErrorDNSLookupFailed,
+            NSURLErrorInternationalRoamingOff, NSURLErrorDataNotAllowed, NSURLErrorCallIsActive,
+        ]
+        return codes.contains(ns.code)
+    }
+}
+
 final class PocketBaseClient {
-    private let getBaseURL: () -> String
-    private let getToken: () -> String?
+    private let lock = NSLock()
+    private var baseURLValue: String
+    private var tokenValue: String?
     private let session: URLSession
 
-    init(getBaseURL: @escaping () -> String, getToken: @escaping () -> String?) {
-        self.getBaseURL = getBaseURL
-        self.getToken = getToken
+    init(baseURL: String, token: String?) {
+        self.baseURLValue = baseURL
+        self.tokenValue = token
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 18
         cfg.timeoutIntervalForResource = 35
+        cfg.waitsForConnectivity = false
         self.session = URLSession(configuration: cfg)
     }
 
+    func setBaseURL(_ url: String) {
+        lock.lock()
+        baseURLValue = url
+        lock.unlock()
+    }
+
+    func setToken(_ token: String?) {
+        lock.lock()
+        tokenValue = token
+        lock.unlock()
+    }
+
+    private var token: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return tokenValue
+    }
+
     private var base: String {
-        getBaseURL().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        lock.lock()
+        let value = baseURLValue
+        lock.unlock()
+        return value.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
     func resolveFileURL(_ raw: String?) -> URL? {
@@ -39,7 +100,7 @@ final class PocketBaseClient {
         }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        if let token = getToken(), !token.isEmpty {
+        if let token, !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         if let body {
@@ -180,14 +241,27 @@ final class PocketBaseClient {
         return items.map(parseSection)
     }
 
-    func createRecord(collection: String, payloadJSON: String) async throws {
+    @discardableResult
+    func createRecord(collection: String, payloadJSON: String) async throws -> RecordStamp {
         let req = try makeRequest(path: "/api/collections/\(collection)/records", method: "POST", body: Data(payloadJSON.utf8))
-        _ = try await perform(req)
+        let data = try await perform(req)
+        return Self.parseStamp(data)
     }
 
-    func updateRecord(collection: String, recordId: String, payloadJSON: String) async throws {
+    @discardableResult
+    func updateRecord(collection: String, recordId: String, payloadJSON: String) async throws -> RecordStamp {
         let req = try makeRequest(path: "/api/collections/\(collection)/records/\(recordId)", method: "PATCH", body: Data(payloadJSON.utf8))
-        _ = try await perform(req)
+        let data = try await perform(req)
+        return Self.parseStamp(data)
+    }
+
+    static func parseStamp(_ data: Data) -> RecordStamp {
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return RecordStamp(
+            id: obj["id"] as? String ?? "",
+            created: obj["created"] as? String ?? "",
+            updated: obj["updated"] as? String ?? ""
+        )
     }
 
     func deleteRecord(collection: String, recordId: String) async throws {
@@ -300,7 +374,7 @@ final class PocketBaseClient {
         )
     }
 
-    private func parseNote(_ obj: [String: Any]) -> Note {
+    func parseNote(_ obj: [String: Any]) -> Note {
         var blocks: [NoteBlock] = []
         if let rawBlocks = obj["blocks"] {
             if let str = rawBlocks as? String, let data = str.data(using: .utf8) {
@@ -321,7 +395,8 @@ final class PocketBaseClient {
         let rawShare = obj["share_token"] as? String
         let color = (obj["color"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "default"
 
-        return Note(
+        let updated = obj["updated"] as? String ?? ""
+        var note = Note(
             id: obj["id"] as? String ?? "",
             userId: obj["user"] as? String ?? "",
             title: obj["title"] as? String ?? "",
@@ -335,8 +410,10 @@ final class PocketBaseClient {
             shareCanEdit: obj["share_can_edit"] as? Bool ?? false,
             deletedAt: rawDeleted?.isEmpty == false ? rawDeleted : nil,
             createdAt: obj["created"] as? String ?? "",
-            updatedAt: obj["updated"] as? String ?? ""
+            updatedAt: updated
         )
+        note.syncedAt = updated.isEmpty ? nil : updated
+        return note
     }
 }
 

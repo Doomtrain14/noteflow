@@ -1,14 +1,14 @@
 import SwiftUI
 import UIKit
 
-/// Shared corner radius scale (matches web `--r-*` tokens and Android `NfRadius`).
+/// Shared corner radius scale (matches web `--r-*` tokens and Android radii).
 enum NFRadius {
     static let xs: CGFloat = 4
     static let sm: CGFloat = 6
-    static let md: CGFloat = 8
-    static let lg: CGFloat = 10
+    static let chip: CGFloat = 8
+    static let button: CGFloat = 10
+    static let card: CGFloat = 12
     static let xl: CGFloat = 14
-    static let bar: CGFloat = 16
 }
 
 extension NoteFlowColors {
@@ -16,11 +16,6 @@ extension NoteFlowColors {
         tc.userInterfaceStyle == .dark
             ? UIColor(red: 0xAB / 255.0, green: 0xB2 / 255.0, blue: 0xBF / 255.0, alpha: 0.26)
             : UIColor(red: 0x0F / 255.0, green: 0x13 / 255.0, blue: 0x1A / 255.0, alpha: 0.15)
-    })
-    static let segmentThumb = Color(uiColor: UIColor { tc in
-        tc.userInterfaceStyle == .dark
-            ? UIColor(red: 0x3A / 255.0, green: 0x41 / 255.0, blue: 0x4D / 255.0, alpha: 1.0)
-            : UIColor.white
     })
     static let warningAmber = Color(hex: "#F59E0B")
 }
@@ -36,7 +31,7 @@ extension EnvironmentValues {
     }
 }
 
-// MARK: - Buttons
+// MARK: - Buttons (flat Sanka styles: no gradient, no sheen, no glow)
 
 /// Press feedback without the system highlight: a quick spring scale.
 struct NFPressStyle: ButtonStyle {
@@ -49,114 +44,120 @@ struct NFPressStyle: ButtonStyle {
     }
 }
 
-enum NFButtonKind {
-    case primary, secondary, danger, ghost
-}
-
-struct NFButtonStyle: ButtonStyle {
-    var kind: NFButtonKind = .primary
+/// Solid accent fill, white semibold text, radius 10.
+struct NFPrimaryButtonStyle: ButtonStyle {
+    var tint: Color? = nil
     var height: CGFloat = 44
-    var fullWidth: Bool = false
-    var horizontalPadding: CGFloat = 16
-    var fontSize: CGFloat = 14.5
+    var fullWidth: Bool = true
 
     @Environment(\.nfAccent) private var accent
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: NFRadius.md, style: .continuous)
-        let palette = colors()
+        let shape = RoundedRectangle(cornerRadius: NFRadius.button, style: .continuous)
+        let fill: Color = tint ?? accent
         return configuration.label
-            .font(.noteflow(fontSize, weight: .semibold))
+            .font(.noteflow(height < 40 ? 13.5 : 14.5, weight: .semibold))
+            .foregroundStyle(Color.white)
             .lineLimit(1)
-            .padding(.horizontal, horizontalPadding)
+            .padding(.horizontal, 14)
             .frame(maxWidth: fullWidth ? .infinity : nil)
             .frame(height: height)
-            .foregroundStyle(palette.fg)
-            .background(palette.bg, in: shape)
-            .overlay {
-                if kind == .primary {
-                    shape.fill(LinearGradient(colors: [.white.opacity(0.18), .clear], startPoint: .top, endPoint: .center))
-                        .allowsHitTesting(false)
-                }
-            }
-            .overlay(shape.strokeBorder(palette.border, lineWidth: 1))
-            .shadow(color: kind == .primary && isEnabled ? accent.opacity(0.28) : .clear, radius: 8, y: 3)
+            .background(fill, in: shape)
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.5)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+    }
+}
+
+/// Elevated fill + 1 px outline, radius 10. Pass a red tint for destructive actions.
+struct NFSecondaryButtonStyle: ButtonStyle {
+    var tint: Color? = nil
+    var height: CGFloat = 44
+    var fullWidth: Bool = true
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: NFRadius.button, style: .continuous)
+        return configuration.label
+            .font(.noteflow(height < 40 ? 13.5 : 14.5, weight: .semibold))
+            .foregroundStyle(tint ?? NoteFlowColors.ink)
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .frame(height: height)
+            .background(NoteFlowColors.bgElevated, in: shape)
+            .overlay(shape.strokeBorder(NoteFlowColors.borderStrong, lineWidth: 1))
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.5)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+    }
+}
+
+/// Text-only accent action ("Add item", "Clear done", "Cancel").
+struct NFGhostButtonStyle: ButtonStyle {
+    var height: CGFloat = 30
+    var fontSize: CGFloat = 13
+
+    @Environment(\.nfAccent) private var accent
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.noteflow(fontSize, weight: .semibold))
+            .foregroundStyle(accent)
+            .padding(.horizontal, 6)
+            .frame(height: height)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// 44×44 radius-12 header button used where Liquid Glass isn't available.
+struct NFSquareButtonStyle: ButtonStyle {
+    var prominent: Bool
+
+    @Environment(\.nfAccent) private var accent
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: NFRadius.card, style: .continuous)
+        let fill: Color = prominent ? accent : NoteFlowColors.bgElevated
+        let border: Color = prominent ? Color.clear : NoteFlowColors.borderStrong
+        return configuration.label
+            .frame(minWidth: 44, minHeight: 44)
+            .background(fill, in: shape)
+            .overlay(shape.strokeBorder(border, lineWidth: 1))
             .contentShape(shape)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(isEnabled ? 1 : 0.5)
-            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
-    }
-
-    private func colors() -> (fg: Color, bg: Color, border: Color) {
-        switch kind {
-        case .primary:
-            return (.white, accent, accent.opacity(0.0))
-        case .secondary:
-            return (NoteFlowColors.ink, NoteFlowColors.bgElevated, NoteFlowColors.borderStrong)
-        case .danger:
-            return (NoteFlowColors.dangerRed, NoteFlowColors.dangerRed.opacity(0.10), NoteFlowColors.dangerRed.opacity(0.35))
-        case .ghost:
-            return (accent, Color.clear, Color.clear)
-        }
+            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
     }
 }
 
 struct NFIconButton: View {
     let systemImage: String
     var tint: Color? = nil
-    var active: Bool = false
     var size: CGFloat = 34
     var label: String = ""
     let action: () -> Void
 
-    @Environment(\.nfAccent) private var accent
-
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: NFRadius.md, style: .continuous)
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: size * 0.46, weight: .semibold))
-                .foregroundStyle(active ? accent : (tint ?? NoteFlowColors.muted))
-                .symbolEffect(.bounce, value: active)
+                .foregroundStyle(tint ?? NoteFlowColors.muted)
                 .frame(width: size, height: size)
-                .background(active ? accent.opacity(0.14) : Color.clear, in: shape)
-                .contentShape(shape)
+                .contentShape(Rectangle())
         }
         .buttonStyle(NFPressStyle(scale: 0.86))
         .accessibilityLabel(label)
     }
 }
 
-/// Floating quick-create button (square-ish, radius 14, like web `.nf-fab`).
-struct NFFab: View {
-    let action: () -> Void
-    @Environment(\.nfAccent) private var accent
-
-    var body: some View {
-        Button {
-            NoteFlowHaptics.tap()
-            action()
-        } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 54, height: 54)
-                .background(accent, in: RoundedRectangle(cornerRadius: NFRadius.xl, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: NFRadius.xl, style: .continuous)
-                        .fill(LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .top, endPoint: .center))
-                        .allowsHitTesting(false)
-                )
-                .shadow(color: accent.opacity(0.38), radius: 12, y: 6)
-        }
-        .buttonStyle(NFPressStyle(scale: 0.9))
-        .accessibilityLabel("New note")
-    }
-}
-
 // MARK: - Inputs
 
+/// Sanka `styledField` look: radius 12, chrome fill (white in light mode), separator hairline, accent focus ring.
 struct NFTextField: View {
     let placeholder: String
     @Binding var text: String
@@ -165,70 +166,94 @@ struct NFTextField: View {
     var clearable: Bool = false
     var keyboard: UIKeyboardType = .default
     var height: CGFloat = 44
-    var fontSize: CGFloat = 15
+    var identifier: String? = nil
+    var submitLabel: SubmitLabel = .done
+    /// Lets a parent move focus between fields (e.g. username → password).
+    var externalFocus: FocusState<Bool>.Binding? = nil
     var onSubmit: () -> Void = {}
 
-    @FocusState private var focused: Bool
+    @FocusState private var internalFocus: Bool
     @State private var reveal = false
     @Environment(\.nfAccent) private var accent
 
+    private var focused: Bool { externalFocus?.wrappedValue ?? internalFocus }
+
+    private func focus() {
+        if let externalFocus {
+            externalFocus.wrappedValue = true
+        } else {
+            internalFocus = true
+        }
+    }
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: NFRadius.md, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: NFRadius.card, style: .continuous)
         HStack(spacing: 8) {
             if let systemImage {
                 Image(systemName: systemImage)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(focused ? accent : NoteFlowColors.muted)
             }
-            Group {
-                if secure && !reveal {
-                    SecureField("", text: $text, prompt: Text(placeholder).foregroundColor(NoteFlowColors.muted))
-                } else {
-                    TextField("", text: $text, prompt: Text(placeholder).foregroundColor(NoteFlowColors.muted))
-                }
-            }
-            .font(.noteflow(fontSize))
-            .foregroundStyle(NoteFlowColors.ink)
-            .tint(accent)
-            .focused($focused)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .keyboardType(keyboard)
-            .submitLabel(.done)
-            .onSubmit(onSubmit)
-
-            if secure {
-                Button {
-                    reveal.toggle()
-                } label: {
-                    Image(systemName: reveal ? "eye.slash" : "eye")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(NoteFlowColors.muted)
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(NFPressStyle(scale: 0.85))
-                .accessibilityLabel(reveal ? "Hide password" : "Show password")
-            } else if clearable && !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(NoteFlowColors.muted)
-                        .frame(width: 20, height: 20)
-                        .background(NoteFlowColors.borderSubtle, in: RoundedRectangle(cornerRadius: NFRadius.xs, style: .continuous))
-                }
-                .buttonStyle(NFPressStyle(scale: 0.85))
-                .accessibilityLabel("Clear")
-            }
+            field
+            trailingAccessory
         }
         .padding(.horizontal, 12)
         .frame(height: height)
-        .background(NoteFlowColors.bgElevated, in: shape)
-        .overlay(shape.strokeBorder(focused ? accent : NoteFlowColors.borderSubtle, lineWidth: focused ? 1.5 : 1))
+        .background(NoteFlowColors.bgChrome, in: shape)
+        .overlay(shape.strokeBorder(focused ? accent : Color(.separator), lineWidth: focused ? 1.5 : 1))
         .contentShape(shape)
-        .onTapGesture { focused = true }
+        .onTapGesture { focus() }
         .animation(.easeOut(duration: 0.15), value: focused)
+    }
+
+    @ViewBuilder
+    private var field: some View {
+        let prompt = Text(placeholder).foregroundColor(NoteFlowColors.muted)
+        Group {
+            if secure && !reveal {
+                SecureField("", text: $text, prompt: prompt)
+            } else {
+                TextField("", text: $text, prompt: prompt)
+            }
+        }
+        .font(.noteflow(15))
+        .foregroundStyle(NoteFlowColors.ink)
+        .tint(accent)
+        .focused(externalFocus ?? $internalFocus)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .keyboardType(keyboard)
+        .submitLabel(submitLabel)
+        .onSubmit(onSubmit)
+        .accessibilityLabel(placeholder)
+        .accessibilityIdentifier(identifier ?? "")
+    }
+
+    @ViewBuilder
+    private var trailingAccessory: some View {
+        if secure {
+            Button {
+                reveal.toggle()
+            } label: {
+                Image(systemName: reveal ? "eye.slash" : "eye")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(NoteFlowColors.muted)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(NFPressStyle(scale: 0.85))
+            .accessibilityLabel(reveal ? "Hide password" : "Show password")
+        } else if clearable && !text.isEmpty {
+            Button {
+                text = ""
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(NoteFlowColors.muted)
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(NFPressStyle(scale: 0.85))
+            .accessibilityLabel("Clear")
+        }
     }
 }
 
@@ -240,116 +265,6 @@ struct NFFieldLabel: View {
             .font(.noteflow(12.5, weight: .semibold))
             .foregroundStyle(NoteFlowColors.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// Themed switch (rounded-square track and thumb) replacing the system `Toggle` look.
-struct NFSwitchStyle: ToggleStyle {
-    @Environment(\.nfAccent) private var accent
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 12) {
-            configuration.label
-                .frame(maxWidth: .infinity, alignment: .leading)
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(configuration.isOn ? accent : NoteFlowColors.bgElevated)
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(configuration.isOn ? accent : NoteFlowColors.borderStrong, lineWidth: 1)
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color.white)
-                    .frame(width: 18, height: 18)
-                    .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
-                    .offset(x: configuration.isOn ? 9 : -9)
-            }
-            .frame(width: 42, height: 24)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            NoteFlowHaptics.tick()
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.72)) {
-                configuration.isOn.toggle()
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityValue(configuration.isOn ? "On" : "Off")
-    }
-}
-
-struct NFCheckbox: View {
-    let checked: Bool
-    var size: CGFloat = 22
-    let action: () -> Void
-
-    @Environment(\.nfAccent) private var accent
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
-        Button {
-            NoteFlowHaptics.tick()
-            action()
-        } label: {
-            ZStack {
-                shape.fill(checked ? accent : Color.clear)
-                shape.strokeBorder(checked ? accent : NoteFlowColors.borderStrong, lineWidth: 1.5)
-                Image(systemName: "checkmark")
-                    .font(.system(size: size * 0.52, weight: .bold))
-                    .foregroundStyle(.white)
-                    .scaleEffect(checked ? 1 : 0.3)
-                    .opacity(checked ? 1 : 0)
-            }
-            .frame(width: size, height: size)
-            .animation(.spring(response: 0.28, dampingFraction: 0.6), value: checked)
-            .padding(4)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(NFPressStyle(scale: 0.85))
-        .accessibilityLabel(checked ? "Checked" : "Unchecked")
-    }
-}
-
-/// Segmented control with a springy sliding thumb.
-struct NFSegmented<T: Hashable>: View {
-    let options: [(T, String)]
-    @Binding var selection: T
-    var height: CGFloat = 38
-
-    @Namespace private var ns
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                let active = option.0 == selection
-                Button {
-                    guard !active else { return }
-                    NoteFlowHaptics.tick()
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-                        selection = option.0
-                    }
-                } label: {
-                    Text(option.1)
-                        .font(.noteflow(13.5, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? NoteFlowColors.ink : NoteFlowColors.muted)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: height - 6)
-                        .background {
-                            if active {
-                                RoundedRectangle(cornerRadius: NFRadius.sm, style: .continuous)
-                                    .fill(NoteFlowColors.segmentThumb)
-                                    .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-                                    .matchedGeometryEffect(id: "nf-seg-thumb", in: ns)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(3)
-        .background(NoteFlowColors.bgElevated, in: RoundedRectangle(cornerRadius: NFRadius.md, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: NFRadius.md, style: .continuous).strokeBorder(NoteFlowColors.borderSubtle, lineWidth: 1))
     }
 }
 
@@ -373,11 +288,11 @@ struct NFChip: View {
         .foregroundStyle(tint ?? NoteFlowColors.muted)
         .padding(.horizontal, 8)
         .frame(height: 22)
-        .background(tint.map { $0.opacity(0.14) } ?? NoteFlowColors.bgElevated, in: RoundedRectangle(cornerRadius: NFRadius.sm, style: .continuous))
+        .background(tint.map { $0.opacity(0.14) } ?? NoteFlowColors.bgElevated, in: RoundedRectangle(cornerRadius: NFRadius.chip, style: .continuous))
     }
 }
 
-/// Selectable filter chip (quick filters, sort).
+/// Selectable filter chip (quick filters).
 struct NFFilterChip: View {
     let text: String
     var systemImage: String? = nil
@@ -387,7 +302,7 @@ struct NFFilterChip: View {
     @Environment(\.nfAccent) private var accent
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: NFRadius.md, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: NFRadius.chip, style: .continuous)
         Button(action: action) {
             HStack(spacing: 5) {
                 if let systemImage {
@@ -406,6 +321,7 @@ struct NFFilterChip: View {
             .animation(.easeOut(duration: 0.18), value: active)
         }
         .buttonStyle(NFPressStyle(scale: 0.94))
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -419,7 +335,7 @@ struct NFTile: View {
             .font(.system(size: size * 0.42, weight: .semibold))
             .foregroundStyle(tint)
             .frame(width: size, height: size)
-            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: NFRadius.md, style: .continuous))
+            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: NFRadius.button, style: .continuous))
     }
 }
 
@@ -430,9 +346,8 @@ struct NFProgressBar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(NoteFlowColors.bgElevated)
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                Capsule().fill(NoteFlowColors.bgElevated)
+                Capsule()
                     .fill(tint)
                     .frame(width: geo.size.width * CGFloat(max(0, min(1, value))))
             }
@@ -468,7 +383,7 @@ struct NFEmptyState: View {
                 HStack(spacing: 10) {
                     if let actionTitle, let action {
                         Button(actionTitle, action: action)
-                            .buttonStyle(NFButtonStyle(kind: .primary, height: 40))
+                            .buttonStyle(NFPrimaryButtonStyle(height: 40, fullWidth: false))
                     }
                     if let secondaryTitle, let secondaryAction {
                         Button(action: secondaryAction) {
@@ -477,7 +392,7 @@ struct NFEmptyState: View {
                                 Text(secondaryTitle)
                             }
                         }
-                        .buttonStyle(NFButtonStyle(kind: .secondary, height: 40))
+                        .buttonStyle(NFSecondaryButtonStyle(height: 40, fullWidth: false))
                     }
                 }
                 .padding(.top, 4)
@@ -521,15 +436,20 @@ extension NFScreenHeader where Trailing == EmptyView {
     }
 }
 
+/// Sanka card: radius 12, surface fill, hairline border and a soft 6 % shadow.
 struct NFCardModifier: ViewModifier {
     var background: Color = NoteFlowColors.bgSurface
     var border: Color = NoteFlowColors.borderSubtle
     var lineWidth: CGFloat = 1
     var stripe: Color? = nil
 
+    @Environment(\.colorScheme) private var colorScheme
+
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: NFRadius.lg, style: .continuous)
-        content
+        let shape = RoundedRectangle(cornerRadius: NFRadius.card, style: .continuous)
+        let dark = colorScheme == .dark
+        let shadowColor: Color = dark ? Color.black.opacity(0.24) : Color(hex: "#0F131A").opacity(0.06)
+        return content
             .background(background)
             .overlay(alignment: .leading) {
                 if let stripe {
@@ -538,6 +458,11 @@ struct NFCardModifier: ViewModifier {
             }
             .clipShape(shape)
             .overlay(shape.strokeBorder(border, lineWidth: lineWidth))
+            .background(
+                shape
+                    .fill(NoteFlowColors.bgSurface)
+                    .shadow(color: shadowColor, radius: dark ? 8 : 6, y: 2)
+            )
     }
 }
 
@@ -546,43 +471,83 @@ extension View {
         modifier(NFCardModifier(background: background, border: border, lineWidth: lineWidth, stripe: stripe))
     }
 
-    /// Reports scroll direction so the floating tab bar can minimize (iOS 18+; no-op on 17).
-    func nfMinimizeOnScroll(_ onChange: @escaping (Bool) -> Void) -> some View {
-        modifier(NFMinimizeOnScroll(onChange: onChange))
+    /// Collapses a header after ~40 pt of continuous scrolling down; expands on scroll up or at the top (iOS 18+).
+    func nfCollapseOnScroll(_ collapsed: Binding<Bool>, scrolled: Binding<Bool>) -> some View {
+        modifier(NFCollapseOnScroll(collapsed: collapsed, scrolled: scrolled))
     }
 }
 
-struct NFMinimizeOnScroll: ViewModifier {
-    let onChange: (Bool) -> Void
-    @State private var lastY: CGFloat = 0
+struct NFHeaderHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+struct NFScrollMetrics: Equatable {
+    var offset: CGFloat
+    var contentHeight: CGFloat
+    var containerHeight: CGFloat
+}
+
+struct NFCollapseOnScroll: ViewModifier {
+    @Binding var collapsed: Bool
+    @Binding var scrolled: Bool
+    @State private var lastOffset: CGFloat = 0
     @State private var travel: CGFloat = 0
+    @State private var lastToggle: Date = .distantPast
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.onScrollGeometryChange(for: CGFloat.self, of: { geo in
-                geo.contentOffset.y + geo.contentInsets.top
-            }, action: { _, y in
-                handle(y)
+            content.onScrollGeometryChange(for: NFScrollMetrics.self, of: { geo in
+                NFScrollMetrics(
+                    offset: geo.contentOffset.y + geo.contentInsets.top,
+                    contentHeight: geo.contentSize.height,
+                    containerHeight: geo.containerSize.height - geo.contentInsets.top - geo.contentInsets.bottom
+                )
+            }, action: { _, metrics in
+                handle(metrics)
             })
         } else {
             content
         }
     }
 
-    private func handle(_ y: CGFloat) {
-        let delta = y - lastY
-        lastY = y
-        if y <= 8 {
+    private func handle(_ metrics: NFScrollMetrics) {
+        let isScrolled = metrics.offset > 2
+        if scrolled != isScrolled { scrolled = isScrolled }
+        let maxOffset = max(0, metrics.contentHeight - metrics.containerHeight)
+        // Clamp so rubber-banding at either end doesn't count as scrolling.
+        let y = min(max(metrics.offset, 0), maxOffset)
+        let delta = y - lastOffset
+        lastOffset = y
+        if metrics.offset <= 4 {
             travel = 0
-            onChange(false)
+            setCollapsed(false)
+            return
+        }
+        if !collapsed && maxOffset < 80 { return }
+        if Date().timeIntervalSince(lastToggle) < 0.3 {
+            travel = 0
             return
         }
         if (delta > 0) != (travel > 0) { travel = 0 }
         travel += delta
         if travel > 40 {
-            onChange(true)
+            travel = 0
+            setCollapsed(true)
         } else if travel < -40 {
-            onChange(false)
+            travel = 0
+            setCollapsed(false)
+        }
+    }
+
+    private func setCollapsed(_ value: Bool) {
+        guard collapsed != value else { return }
+        lastToggle = Date()
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+            collapsed = value
         }
     }
 }
@@ -593,93 +558,5 @@ struct NFShake: GeometryEffect {
 
     func effectValue(size: CGSize) -> ProjectionTransform {
         ProjectionTransform(CGAffineTransform(translationX: 9 * sin(animatableData * .pi * 4), y: 0))
-    }
-}
-
-/// Themed list picker presented as a sheet (replaces system `Menu`/`Picker`).
-struct NFPickerSheet<T: Hashable>: View {
-    let title: String
-    let options: [(T, String)]
-    let selected: T
-    let onSelect: (T) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.nfAccent) private var accent
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.noteflow(17, weight: .bold))
-                .foregroundStyle(NoteFlowColors.ink)
-                .padding(.horizontal, 8)
-                .padding(.top, 8)
-            ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                        let active = option.0 == selected
-                        Button {
-                            NoteFlowHaptics.tick()
-                            onSelect(option.0)
-                            dismiss()
-                        } label: {
-                            HStack {
-                                Text(option.1)
-                                    .font(.noteflow(15, weight: active ? .semibold : .regular))
-                                    .foregroundStyle(active ? accent : NoteFlowColors.ink)
-                                Spacer()
-                                if active {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundStyle(accent)
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(height: 44)
-                            .background(active ? accent.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: NFRadius.sm, style: .continuous))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(NFPressStyle(scale: 0.98))
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(NFRadius.xl)
-        .presentationBackground(NoteFlowColors.bgSurface)
-    }
-}
-
-enum NFTime {
-    private static let isoFractional: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
-    private static let isoPlain: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
-
-    private static let shortDate: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "MMM d"
-        return f
-    }()
-
-    /// "Just now", "5m ago", … or "" when the server did not provide a timestamp.
-    static func relative(_ raw: String) -> String {
-        guard !raw.isEmpty else { return "" }
-        let normalized = raw.replacingOccurrences(of: " ", with: "T")
-        guard let date = isoFractional.date(from: normalized) ?? isoPlain.date(from: normalized) else { return "" }
-        let secs = max(0, Date().timeIntervalSince(date))
-        if secs < 45 { return "Just now" }
-        if secs < 3600 { return "\(Int(secs / 60))m ago" }
-        if secs < 86400 { return "\(Int(secs / 3600))h ago" }
-        if secs < 86400 * 7 { return "\(Int(secs / 86400))d ago" }
-        return shortDate.string(from: date)
     }
 }

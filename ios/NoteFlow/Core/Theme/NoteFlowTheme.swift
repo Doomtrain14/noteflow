@@ -103,6 +103,10 @@ enum NoteFlowColors {
         ("pink", Color(hex: "#EC4899")),
     ]
 
+    static func swatch(_ key: String) -> Color {
+        noteColorSwatches.first { $0.0 == key }?.1 ?? Color(hex: "#94A3B8")
+    }
+
     static func noteTint(_ color: String, dark: Bool) -> (bg: Color, border: Color) {
         switch color {
         case "red":
@@ -143,20 +147,42 @@ extension Color {
 }
 
 extension View {
-    /// Native Liquid Glass on iOS 26+, frosted ultraThinMaterial with hairline & soft shadow pre-iOS 26.
+    /// The Liquid Glass tab bar shrinks while scrolling down and returns on scroll up (iOS 26+).
     @ViewBuilder
-    func noteflowGlass<S: Shape>(_ shape: S, interactive: Bool = false) -> some View {
+    func noteflowTabBarMinimizeOnScroll() -> some View {
         if #available(iOS 26.0, *) {
-            if interactive {
-                self.glassEffect(.regular.interactive(), in: shape)
-            } else {
-                self.glassEffect(.regular, in: shape)
-            }
+            self.tabBarMinimizeBehavior(.onScrollDown)
         } else {
             self
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.stroke(NoteFlowColors.borderSubtle, lineWidth: 1))
-                .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        }
+    }
+
+    /// Header buttons and menus: Liquid Glass on iOS 26+, flat Sanka squares before.
+    func nfHeaderButton(prominent: Bool = false) -> some View {
+        modifier(NFHeaderButtonModifier(prominent: prominent))
+    }
+}
+
+struct NFHeaderButtonModifier: ViewModifier {
+    let prominent: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            if prominent {
+                content
+                    .menuStyle(.button)
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.roundedRectangle(radius: 12))
+            } else {
+                content
+                    .menuStyle(.button)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.roundedRectangle(radius: 12))
+            }
+        } else {
+            content
+                .menuStyle(.button)
+                .buttonStyle(NFSquareButtonStyle(prominent: prominent))
         }
     }
 }

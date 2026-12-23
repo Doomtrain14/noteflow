@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 
@@ -156,6 +157,11 @@ struct Note: Codable, Identifiable, Equatable {
     var deletedAt: String?
     var createdAt: String
     var updatedAt: String
+    /// Last `updated` value acknowledged by the server (base for conflict detection).
+    var syncedAt: String? = nil
+
+    var updatedDate: Date? { NFDates.parse(updatedAt) }
+    var createdDate: Date? { NFDates.parse(createdAt) }
 
     var plainTextSummary: String {
         blocks.compactMap { b -> String? in
@@ -269,8 +275,108 @@ enum QuickFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum SortOrder: String {
+enum SortOrder: String, CaseIterable, Identifiable {
     case updatedAt, createdAt, title
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .updatedAt: return "Last updated"
+        case .createdAt: return "Date created"
+        case .title: return "Title"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .updatedAt: return "clock.arrow.circlepath"
+        case .createdAt: return "calendar.badge.plus"
+        case .title: return "textformat"
+        }
+    }
+}
+
+enum NotesLayout: String, CaseIterable, Identifiable {
+    case list, grid2, grid3, timeline
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .list: return "List"
+        case .grid2: return "Grid · 2 columns"
+        case .grid3: return "Grid · 3 columns"
+        case .timeline: return "Timeline"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .list: return "list.bullet"
+        case .grid2: return "square.grid.2x2"
+        case .grid3: return "square.grid.3x3"
+        case .timeline: return "calendar.day.timeline.left"
+        }
+    }
+
+    /// Width of the list pane when it sits next to the editor (iPad).
+    var paneWidth: CGFloat {
+        switch self {
+        case .list, .timeline: return 360
+        case .grid2: return 480
+        case .grid3: return 600
+        }
+    }
+}
+
+enum NotesGrouping: String, CaseIterable, Identifiable {
+    case none, folder, tag, month
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .none: return "No grouping"
+        case .folder: return "Folder"
+        case .tag: return "Tag"
+        case .month: return "Month"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .none: return "rectangle.stack"
+        case .folder: return "folder"
+        case .tag: return "number"
+        case .month: return "calendar"
+        }
+    }
+}
+
+enum ServerMode: String, CaseIterable, Identifiable {
+    case cloud, custom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .cloud: return "NoteFlow Cloud"
+        case .custom: return "Use self-hosted"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .cloud: return "cloud"
+        case .custom: return "server.rack"
+        }
+    }
+}
+
+struct ServerCheckResult: Equatable {
+    let ok: Bool
+    let message: String
 }
 
 enum PinHasher {

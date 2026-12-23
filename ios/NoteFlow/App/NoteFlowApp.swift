@@ -18,24 +18,31 @@ struct NoteFlowRootShell: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var phoneEditorNoteId: String?
+    @State private var notesPath: [String] = []
+    @State private var lockedPath: [String] = []
     @State private var showPinUnlock = false
     @State private var showPinSetup = false
     @State private var afterPinSetup: (() -> Void)?
 
     private var isPhone: Bool { horizontalSizeClass != .regular }
 
-    private var badges: [NoteFlowTab: Int] {
-        [.locked: (!vm.pinUnlocked && !vm.lockedNotes.isEmpty) ? vm.lockedNotes.count : 0]
+    private var tabSelection: Binding<NoteFlowTab> {
+        Binding(
+            get: { vm.activeTab },
+            set: { tab in
+                if tab != vm.activeTab { NoteFlowHaptics.tick() }
+                vm.activeTab = tab
+            }
+        )
     }
 
-    private var tabSelection: Binding<NoteFlowTab> {
-        Binding(get: { vm.activeTab }, set: { vm.activeTab = $0 })
+    private func badgeCount(_ tab: NoteFlowTab) -> Int {
+        tab == .locked && !vm.pinUnlocked ? vm.lockedNotes.count : 0
     }
 
     var body: some View {
         let accent = Color(hex: vm.accentHex)
-        let bannerText = vm.errorMessage ?? vm.bannerMessage
+        let bannerText: String? = vm.isAuthenticated ? (vm.errorMessage ?? vm.bannerMessage) : vm.bannerMessage
 
         ZStack(alignment: .top) {
             Group {
@@ -50,7 +57,7 @@ struct NoteFlowRootShell: View {
             }
 
             if let message = bannerText {
-                NFBanner(message: message, isError: vm.errorMessage != nil) {
+                NFBanner(message: message, isError: vm.isAuthenticated && vm.errorMessage != nil, accent: accent) {
                     vm.errorMessage = nil
                     vm.bannerMessage = nil
                 }
@@ -61,13 +68,14 @@ struct NoteFlowRootShell: View {
         }
         .environment(\.nfAccent, accent)
         .tint(accent)
-        .animation(.spring(response: 0.4, dampingFraction: 0.82), value: bannerText)
+        .animation(.spring(response: 0.32, dampingFraction: 0.85), value: bannerText)
         .animation(.easeInOut(duration: 0.25), value: vm.isAuthenticated)
         .sheet(isPresented: $showPinUnlock) {
             PinSheetView(isSetup: false, expectedLength: vm.pinCodeLength ?? 4) { pin in
                 vm.unlockWithPin(pin)
             }
             .environment(\.nfAccent, accent)
+            .tint(accent)
         }
         .sheet(isPresented: $showPinSetup) {
             PinSheetView(isSetup: true, expectedLength: vm.pinCodeLength ?? 4) { pin in
@@ -79,117 +87,179 @@ struct NoteFlowRootShell: View {
                 return ok
             }
             .environment(\.nfAccent, accent)
+            .tint(accent)
         }
-        .onChange(of: vm.activeNoteId) { _, id in
-            if id == nil { phoneEditorNoteId = nil }
+        .onChange(of: notesPath) { _, path in
+            if isPhone && path.isEmpty && lockedPath.isEmpty { vm.activeNoteId = nil }
+        }
+        .onChange(of: lockedPath) { _, path in
+            if isPhone && path.isEmpty && notesPath.isEmpty { vm.activeNoteId = nil }
+        }
+        .onChange(of: vm.activeSectionId) { _, _ in notesPath = [] }
+        .onChange(of: vm.activeTag) { _, _ in notesPath = [] }
+        .onChange(of: vm.isAuthenticated) { _, signedIn in
+            if !signedIn {
+                notesPath = []
+                lockedPath = []
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
                 vm.onBackground()
-            } else if phase == .active && vm.isAuthenticated {
-                Task { await vm.syncNow() }
+            } else if phase == .active {
+                vm.onForeground()
             }
         }
     }
 
-    // MARK: Phone: content + floating glass tab bar + slide-over editor
+    // MARK: Phone: native TabView (Liquid Glass tab bar on iOS 26+) with a stack per tab
 
     private var phoneShell: some View {
-        let editorOpen = phoneEditorNoteId != nil
-        let showFab = vm.activeTab == .notes && vm.quickFilter != .trash
-
-        return ZStack(alignment: .bottom) {
-            tabContent(for: vm.activeTab, isTablet: false)
-                .id(vm.activeTab)
-                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            VStack(spacing: 12) {
-                Spacer(minLength: 0)
-                if showFab {
-                    NFFab { openNew(locked: false) }
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.trailing, 18)
-                        .offset(y: vm.tabBarMinimized ? 14 : 0)
-                        .transition(.scale(scale: 0.4).combined(with: .opacity))
-                }
-                NFFloatingTabBar(selection: tabSelection, minimized: vm.tabBarMinimized, badges: badges) {
-                    vm.setTabBarMinimized(false)
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 4)
-            }
-            .offset(y: editorOpen ? 180 : 0)
-            .opacity(editorOpen ? 0 : 1)
-            .allowsHitTesting(!editorOpen)
-            .ignoresSafeArea(.keyboard, edges: .bottom)
-
-            if let noteId = phoneEditorNoteId {
-                NoteEditorView(
-                    noteId: noteId,
-                    vm: vm,
-                    showBack: true,
-                    onClose: closePhoneEditor,
-                    onRequestUnlock: { showPinUnlock = true },
-                    onRequestPinSetup: requestPinSetup
-                )
-                .id(noteId)
-                .transition(.move(edge: .trailing))
-                .zIndex(5)
+        TabView(selection: tabSelection) {
+            ForEach(NoteFlowTab.allCases) { tab in
+                phoneTab(tab)
+                    .tabItem {
+                        Label(tab.rawValue, systemImage: tab.outlinedSymbol)
+                    }
+                    .badge(badgeCount(tab))
+                    .tag(tab)
             }
         }
-        .animation(.spring(response: 0.42, dampingFraction: 0.78), value: vm.tabBarMinimized)
-        .animation(.spring(response: 0.44, dampingFraction: 0.88), value: phoneEditorNoteId)
-        .animation(.spring(response: 0.36, dampingFraction: 0.8), value: showFab)
-        .animation(.easeOut(duration: 0.22), value: vm.activeTab)
+        .noteflowTabBarMinimizeOnScroll()
     }
 
-    // MARK: iPad: rail + list + editor
-
-    private var tabletShell: some View {
-        HStack(spacing: 0) {
-            NFSideRail(selection: tabSelection, badges: badges) {
-                openNew(locked: vm.activeTab == .locked && vm.pinUnlocked)
+    @ViewBuilder
+    private func phoneTab(_ tab: NoteFlowTab) -> some View {
+        switch tab {
+        case .notes:
+            NavigationStack(path: $notesPath) {
+                NotesListView(vm: vm, isTablet: false, onOpenNote: { openNote($0, locked: false) }, onNewNote: { newNote(locked: false) })
+                    .navigationTitle("Notes")
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationDestination(for: String.self) { id in
+                        editor(for: id, isTablet: false)
+                    }
             }
-            Rectangle()
-                .fill(NoteFlowColors.borderSubtle)
-                .frame(width: 1)
-                .ignoresSafeArea()
-
-            if vm.activeTab == .settings {
-                tabContent(for: .settings, isTablet: true)
-                    .frame(maxWidth: .infinity)
-            } else {
-                tabContent(for: vm.activeTab, isTablet: true)
-                    .id(vm.activeTab)
-                    .transition(.opacity)
-                    .frame(width: 360)
-                Rectangle()
-                    .fill(NoteFlowColors.borderSubtle)
-                    .frame(width: 1)
-                    .ignoresSafeArea()
-                tabletEditor
-                    .frame(maxWidth: .infinity)
+        case .folders:
+            NavigationStack {
+                FoldersView(vm: vm)
+                    .navigationTitle("Folders")
+                    .toolbar(.hidden, for: .navigationBar)
+            }
+        case .tags:
+            NavigationStack {
+                TagsView(vm: vm)
+                    .navigationTitle("Tags")
+                    .toolbar(.hidden, for: .navigationBar)
+            }
+        case .locked:
+            NavigationStack(path: $lockedPath) {
+                lockedVault(isTablet: false)
+                    .navigationTitle("Locked")
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationDestination(for: String.self) { id in
+                        editor(for: id, isTablet: false)
+                    }
+            }
+        case .settings:
+            NavigationStack {
+                settings
+                    .navigationTitle("Settings")
+                    .toolbar(.hidden, for: .navigationBar)
             }
         }
-        .background(NoteFlowColors.bgCanvas.ignoresSafeArea())
-        .animation(.easeOut(duration: 0.2), value: vm.activeTab)
-        .animation(.easeOut(duration: 0.2), value: vm.activeNoteId)
+    }
+
+    // MARK: iPad: NavigationSplitView (sidebar · list · editor)
+
+    @ViewBuilder
+    private var tabletShell: some View {
+        if vm.activeTab == .notes || vm.activeTab == .locked {
+            NavigationSplitView {
+                sidebar
+            } content: {
+                tabletList
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationSplitViewColumnWidth(min: 320, ideal: listPaneWidth, max: 640)
+            } detail: {
+                NavigationStack {
+                    tabletEditor
+                }
+            }
+            .navigationSplitViewStyle(.balanced)
+            .animation(.spring(response: 0.4, dampingFraction: 0.86), value: listPaneWidth)
+        } else {
+            NavigationSplitView {
+                sidebar
+            } detail: {
+                NavigationStack {
+                    tabletSecondary
+                        .toolbar(.hidden, for: .navigationBar)
+                }
+            }
+        }
+    }
+
+    private var listPaneWidth: CGFloat {
+        vm.activeTab == .notes ? vm.notesLayout.paneWidth : 360
+    }
+
+    private var sidebarSelection: Binding<NoteFlowTab?> {
+        Binding(
+            get: { Optional(vm.activeTab) },
+            set: { tab in
+                guard let tab, tab != vm.activeTab else { return }
+                NoteFlowHaptics.tick()
+                vm.activeTab = tab
+            }
+        )
+    }
+
+    private var sidebar: some View {
+        List(NoteFlowTab.allCases, id: \.self, selection: sidebarSelection) { tab in
+            Label(tab.rawValue, systemImage: tab.outlinedSymbol)
+                .badge(badgeCount(tab))
+        }
+        .navigationTitle("NoteFlow")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    NoteFlowHaptics.tap()
+                    newNote(locked: vm.activeTab == .locked && vm.pinUnlocked)
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                }
+                .accessibilityLabel("New note")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tabletList: some View {
+        if vm.activeTab == .locked {
+            lockedVault(isTablet: true)
+        } else {
+            NotesListView(vm: vm, isTablet: true, onOpenNote: { openNote($0, locked: false) }, onNewNote: { newNote(locked: false) })
+        }
+    }
+
+    @ViewBuilder
+    private var tabletSecondary: some View {
+        switch vm.activeTab {
+        case .folders:
+            FoldersView(vm: vm)
+        case .tags:
+            TagsView(vm: vm)
+        default:
+            settings
+        }
     }
 
     @ViewBuilder
     private var tabletEditor: some View {
         if let activeId = vm.activeNoteId, vm.notes.contains(where: { $0.id == activeId && $0.deletedAt == nil }) {
-            NoteEditorView(
-                noteId: activeId,
-                vm: vm,
-                showBack: false,
-                onClose: { vm.activeNoteId = nil },
-                onRequestUnlock: { showPinUnlock = true },
-                onRequestPinSetup: requestPinSetup
-            )
-            .id(activeId)
-            .transition(.opacity)
+            editor(for: activeId, isTablet: true)
+                .id(activeId)
         } else {
             NFEmptyState(
                 systemImage: "square.and.pencil",
@@ -197,57 +267,74 @@ struct NoteFlowRootShell: View {
                 title: "Select or create a note",
                 message: "Pick a note from the list or start a fresh one.",
                 actionTitle: "New note",
-                action: { openNew(locked: false) }
+                action: { newNote(locked: false) }
             )
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(NoteFlowColors.bgCanvas.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
 
-    // MARK: Shared
+    // MARK: Shared builders
 
-    @ViewBuilder
-    private func tabContent(for tab: NoteFlowTab, isTablet: Bool) -> some View {
-        switch tab {
-        case .notes:
-            NotesListView(vm: vm, isTablet: isTablet, onOpenNote: openNote)
-        case .folders:
-            FoldersView(vm: vm)
-        case .tags:
-            TagsView(vm: vm)
-        case .locked:
-            LockedVaultView(
-                vm: vm,
-                onOpenNote: openNote,
-                onCreateNote: { openNew(locked: true) },
-                onRequestUnlock: { showPinUnlock = true },
-                onRequestPinSetup: {
-                    afterPinSetup = nil
-                    showPinSetup = true
-                }
-            )
-        case .settings:
-            SettingsView(vm: vm) {
+    private func editor(for id: String, isTablet: Bool) -> some View {
+        NoteEditorView(
+            noteId: id,
+            vm: vm,
+            isTablet: isTablet,
+            onClose: { closeEditor(id) },
+            onRequestUnlock: { showPinUnlock = true },
+            onRequestPinSetup: requestPinSetup
+        )
+    }
+
+    private func lockedVault(isTablet: Bool) -> some View {
+        LockedVaultView(
+            vm: vm,
+            isTablet: isTablet,
+            onOpenNote: { openNote($0, locked: true) },
+            onCreateNote: { newNote(locked: true) },
+            onRequestUnlock: { showPinUnlock = true },
+            onRequestPinSetup: {
                 afterPinSetup = nil
                 showPinSetup = true
             }
+        )
+    }
+
+    private var settings: some View {
+        SettingsView(vm: vm) {
+            afterPinSetup = nil
+            showPinSetup = true
         }
     }
 
-    private func openNote(_ id: String) {
+    private func openNote(_ id: String, locked: Bool) {
         vm.activeNoteId = id
-        if isPhone { phoneEditorNoteId = id }
+        guard isPhone else { return }
+        if locked || vm.activeTab == .locked {
+            lockedPath = [id]
+        } else {
+            notesPath = [id]
+        }
     }
 
-    private func openNew(locked: Bool) {
+    private func newNote(locked: Bool) {
         guard let created = vm.createNote(locked: locked) else { return }
-        if isPhone { phoneEditorNoteId = created.id }
+        guard isPhone else { return }
+        if locked {
+            lockedPath = [created.id]
+        } else {
+            if vm.activeTab != .notes { vm.activeTab = .notes }
+            notesPath = [created.id]
+        }
     }
 
-    private func closePhoneEditor() {
-        phoneEditorNoteId = nil
-        vm.activeNoteId = nil
+    private func closeEditor(_ id: String) {
+        if let index = notesPath.firstIndex(of: id) { notesPath.removeSubrange(index...) }
+        if let index = lockedPath.firstIndex(of: id) { lockedPath.removeSubrange(index...) }
+        if vm.activeNoteId == id { vm.activeNoteId = nil }
     }
 
     private func requestPinSetup(_ callback: @escaping () -> Void) {
@@ -256,31 +343,33 @@ struct NoteFlowRootShell: View {
     }
 }
 
-/// Glass toast shown at the top for sync results and errors.
+/// Sanka-style capsule banner for sync results and errors.
 struct NFBanner: View {
     let message: String
     let isError: Bool
+    let accent: Color
     let onDismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(isError ? NoteFlowColors.dangerRed : NoteFlowColors.successGreen)
             Text(message)
-                .font(.noteflow(13.5, weight: .semibold))
-                .foregroundStyle(NoteFlowColors.ink)
+                .font(.noteflow(13, weight: .semibold))
                 .lineLimit(2)
         }
+        .foregroundStyle(.white)
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .noteflowGlass(RoundedRectangle(cornerRadius: NFRadius.lg, style: .continuous))
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
+        .padding(.vertical, 10)
+        .background(isError ? NoteFlowColors.dangerRed : accent, in: Capsule())
+        .shadow(color: .black.opacity(0.20), radius: 8, y: 4)
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
         .onTapGesture(perform: onDismiss)
-        .task {
-            try? await Task.sleep(nanoseconds: 2_800_000_000)
+        .task(id: message) {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
             onDismiss()
         }
+        .accessibilityAddTraits(.isStaticText)
     }
 }
