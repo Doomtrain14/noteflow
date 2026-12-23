@@ -176,7 +176,7 @@ struct NoteCardRow: View {
     var body: some View {
         let lockedHidden = note.isLocked && !vaultUnlocked
         let tint = NoteFlowColors.noteTint(note.color, dark: dark)
-        let progress = lockedHidden ? (0, 0) : note.checklistProgress
+        let progress = lockedHidden ? (done: 0, total: 0) : note.checklistProgress
         let excerpt = lockedHidden ? "" : note.plainTextSummary
 
         Button(action: onTap) {

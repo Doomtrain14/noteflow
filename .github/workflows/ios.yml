@@ -15,20 +15,20 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: macOS runner label (macos-latest runs Xcode 26 + iOS 26 SDK)
+        description: macOS runner label (macos-15-intel runs Xcode 26 + iOS 26 SDK with fast queue)
         required: false
-        default: macos-latest
+        default: macos-15-intel
   workflow_call:
     inputs:
       runner:
         description: macOS runner label
         required: false
         type: string
-        default: macos-latest
+        default: macos-15-intel
 
 jobs:
   build-ipa:
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
 

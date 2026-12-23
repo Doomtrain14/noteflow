@@ -232,7 +232,7 @@ final class NoteFlowViewModel: ObservableObject {
 
     private func flushQueue() async throws {
         var remaining = store.loadQueue()
-        var idx = 0
+        let idx = 0
         while idx < remaining.count {
             let op = remaining[idx]
             do {
