@@ -36,6 +36,12 @@ import kotlin.coroutines.cancellation.CancellationException
 @OptIn(ExperimentalCoroutinesApi::class)
 class NoteFlowCoreTest {
     @Test
+    fun cloudServerUrlIsBakedIntoTheBuild() {
+        val url = BuildConfig.NOTEFLOW_SERVER_URL
+        assertTrue("NoteFlow Cloud URL must be an absolute https URL, was '$url'", url.startsWith("https://") && url.length > "https://".length)
+    }
+
+    @Test
     fun pinHasherMatchesPocketBaseSaltedFormat() {
         val record = PinHasher.createPinRecord("2580", "usr_123")
         assertTrue(record.matches(Regex("^4:[0-9a-f]{64}$")))

@@ -29,8 +29,9 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
-        val serverUrl = (project.findProperty("NOTEFLOW_SERVER_URL") as? String)
-            ?: System.getenv("NOTEFLOW_SERVER_URL")
+        // CI passes an empty string when the NOTEFLOW_SERVER_URL secret is unset, so blank values fall through.
+        val serverUrl = (project.findProperty("NOTEFLOW_SERVER_URL") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: System.getenv("NOTEFLOW_SERVER_URL")?.trim()?.takeIf { it.isNotEmpty() }
             ?: "https://notes.doomtrain.org"
         buildConfigField("String", "NOTEFLOW_SERVER_URL", "\"$serverUrl\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
