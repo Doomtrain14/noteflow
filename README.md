@@ -4,7 +4,9 @@ Fast, private, cross-platform note taking for **iOS**, **Android**, and **Web**�
 
 ## Highlights
 
-- **Identical Look & Feel Across iOS, Android & Web**: Shared **Gallery Daylight** (Light) and **One Dark Pro** (Dark) palettes, bundled **Outfit** variable typography, **9 accent presets**, a tight shared corner-radius scale, fully themed controls (buttons, fields, switches, checkboxes, segmented controls, pickers — no system-styled widgets), and Sanka's signature **frosted glass-blur floating tab bar** (iOS 26 Liquid Glass / `.ultraThinMaterial`, Android `dev.chrisbanes.haze`, Web `backdrop-filter`) with a springy sliding indicator and animated scroll-to-minimize on phones, plus a left navigation rail with split view on tablets & desktop.
+- **Sanka Look & Feel on iOS, Android & Web**: Shared **Gallery Daylight** (Light) and **One Dark Pro** (Dark) palettes, bundled **Outfit** variable typography, **9 accent presets**, flat Sanka-style buttons, cards and controls, and Sanka's chrome per platform — the native **Liquid Glass** tab bar and toolbars on iOS (built with Xcode 27), Sanka's Haze glass floating tab bar on Android, and the same glass bar on the web — with scroll-to-minimize on phones and a navigation rail / split view on tablets & desktop.
+- **Flexible Notes Views**: List, 2- and 3-column grids, and a Timeline, optionally grouped by folder, tag or month with collapsible groups; the header collapses to just *new · search · sort* while you scroll.
+- **NoteFlow Cloud or Self-Hosted**: sign in to NoteFlow Cloud out of the box, or pick "Use self-hosted" and point the apps at your own server.
 - **Effortless Note Taking**: 1-tap Quick-Add (`+` / `Ctrl+N`), debounced autosave, scrollable Markdown & block toolbar, interactive checklists, bullet lists, code blocks, photo uploads, and general file attachments.
 - **100% Compatible with Existing NoteFlow PocketBase Data**: Preserves `users`, `sections` (folders), `notes` (block JSON, tags, tints, pins, trash, public share links), `note_photos`, and salted SHA-256 `notes_pin` vault locking (plus Face ID / Touch ID on iOS and BiometricPrompt on Android).
 - **Offline-First Cache & Sync Outbox**: Local persistence on every platform with coalesced offline operation queues and conflict-copy preservation.
@@ -15,7 +17,7 @@ Fast, private, cross-platform note taking for **iOS**, **Android**, and **Web**�
 noteflow/
 ├── VERSION                   # Shared major.minor.build version
 ├── scripts/                  # Build bump scripts (bump-build.ps1 / bump-build.sh) & icon generator (npm run icons)
-├── assets/                   # Master NoteFlow SVG icon (noteflow-icon-master.svg) & Outfit variable font
+├── assets/                   # NoteFlow mark (noteflow-mark.svg + mono) & Outfit variable font
 ├── backend/                  # PocketBase v0.23.4 Docker setup, setup-pb.mjs & Nginx config
 ├── web/                      # Dedicated React + TypeScript + Vite SPA/PWA
 ├── android/                  # Native Kotlin + Jetpack Compose + Haze phone & tablet app

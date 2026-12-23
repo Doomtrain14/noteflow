@@ -37,11 +37,15 @@ git pull origin main
 docker compose up -d --build
 ```
 
+### Note timestamps migration (v0.1.6)
+The original NoteFlow schema stored no `created`/`updated` times, so "last updated" could not be shown or sorted correctly. The PocketBase image now ships `backend/pb_migrations/1799000000_note_timestamps.js`, which PocketBase applies automatically on start (`docker compose up -d --build`). It adds `created`/`updated` autodate fields to `notes` and `sections` and backfills existing rows with the migration time; from then on the server stamps every create/edit. It is additive only. Take the `pb_data` backup above first as usual.
+
 ## Mobile App Configuration (iOS & Android)
 
-- **Server URL**: Configure `NOTEFLOW_SERVER_URL` as a GitHub Actions secret (or edit it at runtime via the interactive server pill on the Sign In screen or **Settings → Server & Offline Sync**).
+- **NoteFlow Cloud**: the default server is `https://notes.doomtrain.org`, compiled in as `NOTEFLOW_SERVER_URL` (Android `BuildConfig`, iOS `NoteFlowServerURL` Info.plist key; override with the `NOTEFLOW_SERVER_URL` GitHub Actions secret). The apps never display this URL — the sign-in screen and **Settings → Server & sync** show a dropdown with **NoteFlow Cloud** and **Use self-hosted**; choosing self-hosted reveals a URL field (`https://noteflow.example.com`) with a Connect/health check. The web app uses `VITE_CLOUD_URL` (same default).
 - **Android APK**: Pushing to `main` triggers `.github/workflows/android.yml`, outputting `NoteFlow-<version>-debug.apk` (or `-release.apk` when `ANDROID_KEYSTORE_*` secrets are set).
-- **iOS IPA**: Pushing to `main` triggers `.github/workflows/ios.yml`, running XCTests and outputting `NoteFlow-<version>-unsigned.ipa` ready for AltStore / SideStore / Sideloadly.
+- **iOS IPA**: Pushing to `main` triggers `.github/workflows/ios.yml` on the GitHub-hosted `xcode-27` image (the job verifies Xcode 27 and the iOS 27 SDK), running XCTests and outputting `NoteFlow-<version>-unsigned.ipa` ready for AltStore / SideStore / Sideloadly. The deployment target stays iOS 17; Liquid Glass APIs are used on iOS 26+.
+- **Releases**: pushing a `v*` tag runs `.github/workflows/release.yml` (backend, web, Android, iOS) and publishes the APK and IPA on a GitHub Release. Download them with `./scripts/download-latest-builds.ps1` or `gh release download vX.Y.Z --repo Doomtrain14/noteflow --pattern "*.apk" --pattern "*.ipa"`.
 
 ## Build Versioning
 

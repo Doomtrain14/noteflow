@@ -1,6 +1,6 @@
 # NoteFlow Design System (Sanka Parity Spec)
 
-NoteFlow shares the visual identity of **Sanka** across **iOS**, **Android**, and **Web** so every screen, card, accent, typography scale, and frosted glass tab bar feels unmistakably identical on all three platforms.
+NoteFlow shares the visual identity of **Sanka** across **iOS**, **Android**, and **Web**: the same palettes, accents, typography, card language and flat Sanka-style controls. Each platform uses Sanka's chrome for it — native **Liquid Glass** on iOS, Sanka's Haze glass floating bar on Android, and the same glass bar on the web.
 
 ## 1. Color Tokens
 
@@ -54,52 +54,55 @@ Subtle, high-contrast tints layered over `bgSurface` (`default`, `red`, `orange`
   - Metadata / Chips: `11.5–12.5pt` SemiBold
   - Tab Bar Labels: `10.5pt` Medium / SemiBold
 
-## 3. Shape & Radius Scale
-Corners are deliberately tight (Sanka's precise, tool-like feel). The same scale is shared by every platform:
+## 3. Shapes
+| Element | Radius |
+|---|---|
+| Buttons (primary / secondary / danger), inputs | `10` |
+| Cards, note tiles, dialogs content | `12` |
+| Chips, filter chips | `8` |
+| Header [+] new-note button | `12` |
+| Floating glass tab bar (Android / web) | `30` |
+| Tab indicator pill (Android / web) | `22` |
+| Minimized tab pill, badges | full (circle / capsule) |
 
-| Token | Radius | Used for |
-|---|---|---|
-| `xs` | `4` | Tiny badges, clear-field buttons |
-| `sm` | `6` | Chips, photo thumbnails, popover options, segmented thumb |
-| `md` | `8` | Buttons, inputs, icon buttons, filter chips, tiles, keypad keys |
-| `lg` | `10` | Cards, note tiles, tab indicator pill, banners |
-| `xl` | `14` | Sheets/dialogs, floating editor toolbar, FAB, minimized tab pill |
-| `bar` | `16` | Floating glass tab bar |
+Material shape scale on Android (`NoteFlowTheme.kt`) stays 4 / 6 / 8 / 10 / 14 like Sanka; web keeps the matching `rounded-*` Tailwind tokens.
 
-Where it lives: web `tailwind.config.js` (`rounded-xs…bar`) + `--r-*` CSS vars, Android `NfRadius` (`ui/components/Controls.kt`), iOS `NFRadius` (`Core/Theme/Controls.swift`).
+## 4. Controls (Sanka style, no gradients)
+NoteFlow uses the same control language as Sanka: flat, solid, quiet.
 
-## 4. Themed Controls (no system-styled widgets)
-Every interactive control is drawn by NoteFlow itself so it looks identical everywhere and follows the active accent:
-
-| Control | Web (`components/Controls.tsx`, `index.css`) | Android (`NfXxx` in `Controls.kt`) | iOS (`NFXxx` in `Controls.swift`) |
+| Control | iOS | Android | Web |
 |---|---|---|---|
-| Buttons (primary / secondary / danger / ghost) | `.nf-btn-*` | `NfButton` | `NFButtonStyle` |
-| Icon button | `.nf-icon-btn` | `NfIconButton` | `NFIconButton` |
-| Text field (focus ring in accent) | `.nf-input` | `NfTextField` | `NFTextField` |
-| Switch (rounded-square track `42×24`, thumb `18`) | `Switch` | `NfSwitch` | `NFSwitchStyle` |
-| Checkbox (radius `5`, spring check) | `Checkbox` | `NfCheckbox` | `NFCheckbox` |
-| Segmented control (sliding thumb) | `Segmented` | `NfSegmented` | `NFSegmented` |
-| Select / picker | `Select` (custom popover) | `NfSelectDialog` | `NFPickerSheet` |
-| Chips, tiles, progress bar, empty states | `.nf-chip`, … | `NfChip`, `NfTile`, `NfProgressBar`, `NfEmptyState` | `NFChip`, `NFTile`, `NFProgressBar`, `NFEmptyState` |
+| Primary button | Sanka primary style: solid accent, white text, 44 tall, radius 10, press-scale | `SankaPrimaryButton` (Material `Button`, solid primary) | `.nf-btn-primary` (solid accent) |
+| Secondary / danger button | Sanka secondary: elevated fill + 1 px outline (red text for danger) | `SankaSecondaryButton` (`OutlinedButton`, surface-variant fill) | `.nf-btn-secondary` / `.nf-btn-danger` |
+| Toggle | Native `Toggle` tinted with the accent (Liquid Glass on iOS 26+) | Material 3 `Switch` | Material-3-style switch (52×32 track, 16→24 px thumb) |
+| Dropdown | Native `Menu` | Material 3 `DropdownMenu` anchored to its trigger | Anchored popover menu (radius 12, checkmark on selected) |
+| Segmented choice | Native segmented `Picker` | `FilterChip` row | Filter-chip row |
+| Text field | Rounded field (radius 12) with separator stroke | `OutlinedTextField` | Input radius 10, accent focus ring |
+| Checklist checkbox | SF Symbols `checkmark.square.fill` / `square` | Material 3 `Checkbox` | Material-style checkbox |
+| Cards | `SankaCard` look (radius 12, hairline, soft 6 % shadow) | `SankaCard` (radius 12, hairline, no shadow) | `.nf-card` (radius 12, hairline) |
+| Messages | Capsule banner (accent / red) | Material `Snackbar` (radius 14, inverse surface) | Toast |
 
-All pressables use a short spring press-scale instead of the platform ripple/highlight. Wrong PINs shake the PIN dots on every platform.
+## 5. Navigation chrome
+- **5 tabs**: `Notes`, `Folders`, `Tags`, `Locked`, `Settings`.
+- **iOS**: the native `TabView` — real **Liquid Glass** tab bar on iOS 26+ with `tabBarMinimizeBehavior(.onScrollDown)` — and per-tab `NavigationStack`s; the editor is pushed with the native glass navigation bar, and its floating format bar uses `GlassEffectContainer` + `glassEffect(.regular.interactive())`. iPad uses `NavigationSplitView` (sidebar · note list · editor). Built with Xcode 27 / iOS 27 SDK (deployment target iOS 17 with `.ultraThinMaterial` fallbacks).
+- **Android**: Sanka's floating glass bar (`FloatingNavBar.kt` + `Glass.kt`): 64 dp tall, radius 30, 16 dp side margin, `dev.chrisbanes.haze` blur with vibrancy tint, sheen and specular rim, a sliding `accent @ 15 %` indicator (radius 22), bouncy icon scale and pill badges. Scrolling down minimizes it into a circular 50 dp pill (active icon + label + chevron); scrolling up or tapping restores it. Tablets use the Material 3 `NavigationRail` with a new-note button in its header.
+- **Web**: the same Sanka bar on phones (`backdrop-filter: blur(28px) saturate(155%)`, same radii and minimize animation) and a Material-style navigation rail on tablet/desktop (`>= 768px`).
 
-## 5. Frosted Glass-Blur Tab Bar (Signature Sanka Chrome)
-- **5 Tabs**: `Notes`, `Folders`, `Tags`, `Locked`, `Settings`
-- **Phone layout (identical on iOS, Android and mobile web)**: a custom floating glass bar (`64` tall, radius `16`, `16` side margin) with:
-  - a sliding active pill (`accent @ 14%`, radius `10`) that springs between tabs with a slight stretch,
-  - an icon pop/bounce on the newly selected tab and a red badge on `Locked` while the vault hides notes,
-  - **scroll-down minimize**: the bar scales down and cross-fades into a compact `50`-tall glass pill (active icon + label + chevron) and the FAB drops with it; scrolling up or tapping the pill restores it,
-  - the bar slides away while a note is open in the editor.
-- **Glass**: iOS 26+ Liquid Glass (`glassEffect(.regular.interactive())`) with `.ultraThinMaterial` + hairline + shadow before iOS 26; Android `dev.chrisbanes.haze` blur with vibrancy tint and sheen; web `backdrop-filter: blur(28px) saturate(155%)` with specular rim + sheen. Scroll-minimize on iOS requires iOS 18+ (`onScrollGeometryChange`); on iOS 17 the bar simply stays expanded.
-- **Tablet & desktop**: a left rail (`84` wide) with the app logo, a primary `+` button and the same sliding indicator, next to a `360` note list and the live editor (iPad, Android tablets, web `>= 768px`).
+## 6. Notes list
+- **Layouts** (header menu, persisted per device): `List`, `Grid · 2 columns`, `Grid · 3 columns` (staggered compact cards with photo covers) and `Timeline` (a vertical rail with colored nodes, date/time captions and automatic day separators).
+- **Group by**: `No grouping`, `Folder` (alphabetical, Unfiled last), `Tag` (a note appears under each of its tags, Untagged last) or `Month` (by last update, newest first). Group headers show a count and collapse/expand with an animation. Within a group: pinned first, then the active sort.
+- **Collapsing header**: title row and quick-filter chips collapse with a spring as you scroll into the list, leaving only **[+] new note · search · sort**; scrolling back or reaching the top expands them again. The [+] replaced the phone FAB. On wide screens the list pane widens for grids (Grid · 2 = 480, Grid · 3 = 600).
+- **Last updated**: every card shows the server's `updated` time as a relative label (`Just now`, `5m ago`, `3h ago`, `2d ago`, `Dec 3`).
 
-## 6. App Icon
-One layered master, `assets/icon/noteflow-icon-master.svg` (blue→indigo gradient, glass back sheet, folded-corner note with checklist rows, coral→amber flow stroke). Run `npm install` once at the repo root, then `npm run icons` to regenerate every platform asset (web favicons/PWA icons, iOS `AppIcon` + `AppLogo`, Android adaptive `mipmap-*` foreground/background + `noteflow_logo`).
+## 7. Sign-in
+- Server dropdown: **NoteFlow Cloud** (default; the cloud URL is never shown) or **Use self-hosted** (reveals a URL field, placeholder `https://noteflow.example.com`, with a Connect health check).
+- Animated background: slow aurora blobs (accent blue, teal, coral) and drifting note-card silhouettes; the logo floats gently. Static when Reduce Motion / `prefers-reduced-motion` is on.
 
-## 7. Effortless Note-Taking UX
-- **Floating Glass Quick-Add (`+`)**: Positioned bottom-right above the glass tab bar (phones) or top-right of the list header (tablet/desktop), plus `Ctrl/Cmd+N` shortcut. Tapping creates and opens a fresh note immediately with title/body focused.
-- **Autosave & Sync Status Pill**: Subtle header pill (`Saved`, `Syncing…`, `Offline · N pending`) — zero manual Save button required.
-- **Block & Markdown Quick-Format Bar**: Single scrollable row directly accessible while typing: `Heading`, `Bold`, `Italic`, `Checklist`, `Bullet`, `Code`, `Photo`, `File`, `Color`, `Pin`, `Lock`.
-- **Interactive Checklists**: Tapping any checkbox immediately toggles state and persists via autosave (even in preview/list views).
-- **Locked Vault**: Locked notes display only title + lock shield in general lists (body/tags/photos hidden) until unlocked via the user's 4/6-digit PIN or native biometrics (Face ID / Touch ID / BiometricPrompt).
+## 8. App Icon
+A flat mark in the Sanka/Piks family: a blue note page with a coral folded corner and three white text lines on white. Sources: `assets/icon/noteflow-mark.svg` (colour) and `assets/icon/noteflow-mark-mono.svg` (silhouette). Run `npm install` once at the repo root, then `npm run icons` to regenerate every asset: web favicon/PWA icons and `noteflow-icon.svg`, iOS `AppIcon` (light, dark, tinted) + `AppLogo`, Android adaptive `mipmap-*` foreground/background/monochrome (themed icons) + `noteflow_logo`.
+
+## 9. Effortless Note-Taking UX
+- **Quick-add**: the [+] in the notes header (phones) or the rail (tablet/desktop), plus `Ctrl/Cmd+N` on web. It creates and opens a fresh note immediately.
+- **Autosave & sync status**: a subtle header chip (`Saved`, `Saving…`, `Offline · N`) — no Save button. Offline mode only follows real connectivity loss and recovers automatically.
+- **Block & Markdown quick-format bar**: one scrollable row while typing: `Heading`, `Bold`, `Italic`, `Quote`, `Checklist`, `Bullet`, `Code`, `Photo`, `File`.
+- **Interactive checklists** with progress, and a **Locked vault**: locked notes show only their title until unlocked with the 4/6-digit PIN or biometrics (Face ID / Touch ID / BiometricPrompt).

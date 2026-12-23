@@ -23,3 +23,28 @@ jobs:
           node-version: "22"
       - name: Run PocketBase schema & compatibility tests
         run: node --test backend/tests/schema.test.mjs
+
+  pocketbase-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build PocketBase image (with migrations)
+        run: docker build -f backend/Dockerfile.pocketbase -t noteflow-pb-test backend
+      - name: Run setup against the image and verify server timestamps
+        run: |
+          docker run -d --name pbtest -p 8090:8090 -e PB_ADMIN_EMAIL=ci@example.com -e PB_ADMIN_PASSWORD=CiPassword123! noteflow-pb-test
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:8090/api/health && break; sleep 1; done
+          PB_URL=http://127.0.0.1:8090 node backend/setup-pb.mjs ci@example.com CiPassword123!
+          node --input-type=module -e "
+            const base = 'http://127.0.0.1:8090';
+            const auth = await fetch(base + '/api/collections/_superusers/auth-with-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identity: 'ci@example.com', password: 'CiPassword123!' }) }).then(r => r.json());
+            const H = { 'Content-Type': 'application/json', Authorization: auth.token };
+            const user = await fetch(base + '/api/collections/users/records', { method: 'POST', headers: H, body: JSON.stringify({ username: 'ci', email: 'ci-user@example.com', password: 'CiPassword123!', passwordConfirm: 'CiPassword123!' }) }).then(r => r.json());
+            const note = await fetch(base + '/api/collections/notes/records', { method: 'POST', headers: H, body: JSON.stringify({ id: crypto.randomUUID(), user: user.id, title: 'CI' }) }).then(r => r.json());
+            if (!note.created || !note.updated) { console.error('notes are missing server timestamps', note); process.exit(1); }
+            console.log('notes created/updated:', note.created, note.updated);
+          "
+          docker logs pbtest | tail -n 20

@@ -3,8 +3,9 @@
 All three clients (**iOS**, **Android**, **Web**) communicate directly with the existing **PocketBase** REST + Realtime SSE API so existing production data in `pb_data/` works without migration.
 
 ## Base URL & Server Configuration
-- **Web**: Defaults to same-origin (`/`) via Nginx proxy (`/api/` and `/api/realtime` → `pocketbase:8090`), with optional custom server override in login/settings.
-- **iOS & Android**: Configurable server URL (persisted locally) with build-time default `NOTEFLOW_SERVER_URL`.
+- **NoteFlow Cloud (default on every client)**: `https://notes.doomtrain.org` — a build-time constant (`NOTEFLOW_SERVER_URL` for iOS/Android, `VITE_CLOUD_URL` for web) that is never displayed in the UI; clients label it "NoteFlow Cloud".
+- **Self-hosted**: chosen from the server dropdown on sign-in or in Settings; the user enters a URL (e.g. `https://noteflow.example.com`). Clients persist the mode (`cloud` / `custom`) and the custom URL separately. Legacy stored values (empty, `/`, the cloud URL, or the retired `https://noteflow.doomtrain.org`) resolve to cloud mode.
+- **Web hosting**: the SPA is served by Nginx on the same origin as PocketBase (`/api/` and `/api/realtime` → `pocketbase:8090`).
 - **Health check**: `GET /api/health` (`200 OK` verifies server reachability).
 
 ## Authentication
@@ -33,7 +34,7 @@ All three clients (**iOS**, **Android**, **Web**) communicate directly with the 
 | `id` | string | Client-generated UUID (up to 50 chars) |
 | `user` | relation | Owner user ID |
 | `name` | string | Folder name |
-| `created` / `updated` | ISO timestamp | Managed by PocketBase |
+| `created` / `updated` | autodate | Managed by PocketBase (added + backfilled by `backend/pb_migrations/1799000000_note_timestamps.js`) |
 
 ### `notes`
 | Field | Type | Notes |
@@ -50,7 +51,7 @@ All three clients (**iOS**, **Android**, **Web**) communicate directly with the 
 | `deleted_at` | date \| null | Soft-delete timestamp (Trash auto-purged after 30 days) |
 | `share_token` | string \| null | Public share link token |
 | `share_can_edit` | bool | Whether share link allows edits |
-| `created` / `updated` | ISO timestamp | Managed by PocketBase |
+| `created` / `updated` | autodate | Managed by PocketBase, formatted `YYYY-MM-DD HH:MM:SS.sssZ` (space separator). Clients parse it as a date (never compare as strings) and adopt the values returned by each create/update response |
 
 ### Block Schema (`notes.blocks`)
 All clients read and write the exact same JSON shapes:
@@ -70,4 +71,5 @@ All clients read and write the exact same JSON shapes:
 1. All creates, updates, and deletes apply immediately to the local store (IndexedDB on Web, Room on Android, local JSON/SQLite store on iOS).
 2. Failed network mutations are queued in an ordered outbox with per-record update coalescing (matching existing NoteFlow semantics).
 3. On reconnect or manual refresh, pending operations flush first in FIFO order, then fresh `notes` and `sections` snapshots are fetched and merged.
-4. If a server record was modified more recently than a queued local update (`server.updated > queued.baseUpdatedAt`), the client preserves the local draft as a duplicate conflict copy (`"<Title> (Conflict Copy)"`) rather than silently overwriting either version.
+4. If a server record was modified more recently than a queued local update (`server.updated > queued.baseUpdatedAt + 2 s`, compared as parsed dates), the client preserves the local draft as a duplicate conflict copy (`"<Title> (Conflict Copy)"`) rather than silently overwriting either version.
+5. Only genuine connectivity failures (no network, DNS, timeout, refused/reset connections) put a client into offline mode. Cancelled requests (pull-to-refresh view updates, superseded debounced saves) are ignored, and HTTP error responses are reported as errors. While offline or while changes are queued, clients retry automatically with backoff (5 s → 60 s), when the app returns to the foreground, and when the OS reports connectivity.
