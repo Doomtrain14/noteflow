@@ -17,13 +17,17 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeChild
 
+/** Backdrop for floating chrome (tab bar) that sits above every tab's content. */
 val LocalShellHaze = staticCompositionLocalOf<HazeState?> { null }
 
 /**
- * Sanka frosted glass material: 30dp backdrop blur (Android 12+), vibrancy saturation lift,
- * subtle lens sheen, and specular rim gradient.
+ * Apple-style material: the content behind is blurred (Android 12+), its colours boosted like
+ * iOS "vibrancy", and only lightly washed so the content still shows through. Older Android versions
+ * get a nearly opaque tint instead of the blur.
  */
 fun glassStyle(darkTheme: Boolean): HazeStyle {
+    // A translucent, fully saturated tint in Saturation mode pulls the backdrop's colours toward
+    // full saturation (keeping their hue and brightness), which is what makes iOS glass look vivid.
     val vibrancy = HazeTint(Color(0xFFFF3B30).copy(alpha = if (darkTheme) 0.22f else 0.11f), BlendMode.Saturation)
     return if (darkTheme) {
         HazeStyle(
@@ -44,6 +48,7 @@ fun glassStyle(darkTheme: Boolean): HazeStyle {
     }
 }
 
+/** Specular rim: bright where light hits the top-left edge, fading, with a faint glint opposite. */
 fun glassEdge(darkTheme: Boolean): Brush = if (darkTheme) {
     Brush.linearGradient(
         0f to Color.White.copy(alpha = 0.34f),
@@ -58,14 +63,17 @@ fun glassEdge(darkTheme: Boolean): Brush = if (darkTheme) {
     )
 }
 
+/** Soft light falling on the top half of the glass, like the curved surface of a lens. */
 private fun glassSheen(darkTheme: Boolean): Brush = Brush.verticalGradient(
     0f to Color.White.copy(alpha = if (darkTheme) 0.08f else 0.26f),
     0.55f to Color.Transparent
 )
 
+/** Fallback fill when no backdrop is available (e.g. inside dialogs). */
 fun glassFallbackColor(darkTheme: Boolean): Color =
     if (darkTheme) Color(0xFF21252B).copy(alpha = 0.95f) else Color.White.copy(alpha = 0.97f)
 
+/** Clips to [shape], blurs whatever [state] records behind it, adds the sheen and the rim. */
 @Composable
 fun Modifier.noteflowGlass(state: HazeState?, shape: Shape, darkTheme: Boolean): Modifier {
     val base = this.clip(shape)

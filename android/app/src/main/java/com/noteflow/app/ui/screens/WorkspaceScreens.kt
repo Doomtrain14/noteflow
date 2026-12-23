@@ -1,39 +1,58 @@
 package com.noteflow.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.noteflow.app.BuildConfig
+import com.noteflow.app.data.ServerConfig
+import com.noteflow.app.data.ServerMode
 import com.noteflow.app.ui.NoteFlowUiState
 import com.noteflow.app.ui.NoteFlowViewModel
 import com.noteflow.app.ui.components.*
@@ -41,27 +60,33 @@ import com.noteflow.app.ui.navigation.LocalBottomBarClearance
 import com.noteflow.app.ui.theme.NOTEFLOW_ACCENT_PRESETS
 import com.noteflow.app.ui.theme.NoteFlowColors
 import com.noteflow.app.ui.theme.ThemeMode
+import kotlinx.coroutines.delay
+import java.time.Instant
 
 @Composable
 fun FoldersScreen(state: NoteFlowUiState, vm: NoteFlowViewModel) {
     val bottomClearance = LocalBottomBarClearance.current
     var newName by remember { mutableStateOf("") }
+    fun add() {
+        if (newName.isBlank()) return
+        vm.createSection(newName)
+        newName = ""
+    }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(12.dp))
-        ScreenHeader(title = "Folders", subtitle = "${state.sections.size} folders")
+        NfScreenHeader(title = "Folders", subtitle = "${state.sections.size} folders")
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            NfTextField(value = newName, onValueChange = { newName = it }, placeholder = "New folder name…", modifier = Modifier.weight(1f), height = 44.dp)
-            NfButton(
-                text = "Add",
-                icon = Icons.Rounded.CreateNewFolder,
-                enabled = newName.isNotBlank(),
-                onClick = {
-                    vm.createSection(newName)
-                    newName = ""
-                }
+            NfCompactField(
+                value = newName,
+                onValueChange = { newName = it },
+                placeholder = "New folder name…",
+                leadingIcon = Icons.Rounded.CreateNewFolder,
+                onImeAction = { add() },
+                modifier = Modifier.weight(1f)
             )
+            NfPrimaryButton(text = "Add", icon = Icons.Rounded.Add, enabled = newName.isNotBlank(), onClick = { add() })
         }
         Spacer(Modifier.height(14.dp))
         LazyColumn(
@@ -76,7 +101,7 @@ fun FoldersScreen(state: NoteFlowUiState, vm: NoteFlowViewModel) {
                     onClick = { vm.openFolder(null) }
                 )
             }
-            items(state.sections, key = { it.id }) { sec ->
+            items(state.sections.sortedBy { it.name.lowercase() }, key = { it.id }) { sec ->
                 val count = state.activeNotes.count { it.sectionId == sec.id }
                 ListRow(
                     icon = Icons.Rounded.Folder,
@@ -85,7 +110,7 @@ fun FoldersScreen(state: NoteFlowUiState, vm: NoteFlowViewModel) {
                     onClick = { vm.openFolder(sec.id) },
                     modifier = Modifier.animateItem(),
                     trailing = {
-                        NfIconButton(icon = Icons.Rounded.DeleteOutline, contentDescription = "Delete folder", tint = NoteFlowColors.DangerRed, onClick = { vm.deleteSection(sec.id) })
+                        NfIconButton(icon = Icons.Rounded.DeleteOutline, contentDescription = "Delete folder ${sec.name}", tint = MaterialTheme.colorScheme.error, onClick = { vm.deleteSection(sec.id) })
                     }
                 )
             }
@@ -104,8 +129,8 @@ private fun ListRow(
         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 ) {
-    NfCard(modifier = modifier.fillMaxWidth(), onClick = onClick) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    NfCard(modifier = modifier.fillMaxWidth(), padding = 12.dp, onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             NfTile(icon = icon)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -126,7 +151,7 @@ fun TagsScreen(state: NoteFlowUiState, vm: NoteFlowViewModel) {
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(12.dp))
-        ScreenHeader(title = "Tags", subtitle = "${tags.size} tags")
+        NfScreenHeader(title = "Tags", subtitle = "${tags.size} tags")
         Spacer(Modifier.height(14.dp))
         if (tags.isEmpty()) {
             NfEmptyState(icon = Icons.Rounded.Tag, title = "No tags yet", body = "Add tags inside any note to group ideas across folders.")
@@ -136,11 +161,17 @@ fun TagsScreen(state: NoteFlowUiState, vm: NoteFlowViewModel) {
                     NfCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .animateItem()
-                            .drawBehind { drawRect(primary.copy(alpha = 0.06f), size = Size(size.width * (count.toFloat() / max).coerceAtLeast(0.08f), size.height)) },
+                            .animateItem(),
+                        padding = 0.dp,
                         onClick = { vm.openTag(tag) }
                     ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawBehind { drawRect(primary.copy(alpha = 0.06f), size = Size(size.width * (count.toFloat() / max).coerceAtLeast(0.08f), size.height)) }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             NfTile(icon = Icons.Rounded.Tag, size = 36.dp)
                             Spacer(Modifier.width(12.dp))
                             Text(tag, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -166,10 +197,21 @@ fun LockedVaultScreen(
     onRequestBiometric: () -> Unit
 ) {
     val bottomClearance = LocalBottomBarClearance.current
+    var now by remember { mutableStateOf(Instant.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            now = Instant.now()
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(12.dp))
-        ScreenHeader(title = "Locked Vault", subtitle = "${state.lockedNotes.size} protected")
+        NfScreenHeader(title = "Locked Vault", subtitle = "${state.lockedNotes.size} protected") {
+            if (state.hasPinCode && state.pinUnlocked) {
+                NfSquareButton(icon = Icons.Rounded.Add, contentDescription = "New locked note", onClick = { vm.createNote(locked = true) }, primary = true)
+            }
+        }
         Spacer(Modifier.height(14.dp))
 
         when {
@@ -182,9 +224,9 @@ fun LockedVaultScreen(
                 onAction = onRequestPinSetup
             )
 
-            !state.pinUnlocked -> NfCard(modifier = Modifier.fillMaxWidth()) {
+            !state.pinUnlocked -> NfCard(padding = 24.dp) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(26.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -197,17 +239,17 @@ fun LockedVaultScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NfButton(text = "Unlock with PIN", onClick = onRequestUnlock, height = 40.dp)
+                        NfPrimaryButton(text = "Unlock with PIN", icon = Icons.Rounded.Pin, onClick = onRequestUnlock)
                         if (state.biometricEnabled) {
-                            NfButton(text = "Biometric", icon = Icons.Rounded.Fingerprint, style = NfButtonStyle.Secondary, onClick = onRequestBiometric, height = 40.dp)
+                            NfSecondaryButton(text = "Biometric", icon = Icons.Rounded.Fingerprint, onClick = onRequestBiometric)
                         }
                     }
                 }
             }
 
             else -> {
-                NfCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                NfCard(padding = 0.dp) {
+                    Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.LockOpen, contentDescription = null, tint = NoteFlowColors.SuccessGreen, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
@@ -216,22 +258,25 @@ fun LockedVaultScreen(
                             color = NoteFlowColors.SuccessGreen,
                             modifier = Modifier.weight(1f)
                         )
-                        NfButton(text = "Lock", icon = Icons.Rounded.Lock, style = NfButtonStyle.Secondary, onClick = { vm.lockVault() }, height = 34.dp)
+                        NfSecondaryButton(text = "Lock", icon = Icons.Rounded.Lock, onClick = { vm.lockVault() }, height = 36.dp)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                LazyColumn(contentPadding = PaddingValues(bottom = bottomClearance + 76.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(state.lockedNotes, key = { it.id }) { note ->
-                        NoteCardItem(
-                            note = note,
-                            section = state.sections.firstOrNull { it.id == note.sectionId },
-                            selected = note.id == state.activeNoteId,
-                            darkTheme = darkTheme,
-                            vaultUnlocked = true,
-                            resolveUrl = vm.api::resolveFileUrl,
-                            onSelect = { onSelectNote(note.id) },
-                            modifier = Modifier.animateItem()
-                        )
+                val actions = NoteCardActions(
+                    darkTheme = darkTheme,
+                    sections = state.sections,
+                    activeNoteId = state.activeNoteId,
+                    vaultUnlocked = true,
+                    isTrash = false,
+                    now = now,
+                    resolveUrl = vm.api::resolveFileUrl,
+                    onSelect = onSelectNote,
+                    onRestore = {},
+                    onDelete = {}
+                )
+                LazyColumn(contentPadding = PaddingValues(bottom = bottomClearance + 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(state.lockedNotes.sortedByDescending { com.noteflow.app.data.PbTime.parse(it.updatedAt) ?: Instant.MIN }, key = { it.id }) { note ->
+                        NoteListCard(note = note, actions = actions, modifier = Modifier.animateItem())
                     }
                 }
             }
@@ -240,19 +285,37 @@ fun LockedVaultScreen(
 }
 
 @Composable
-private fun SettingsSection(icon: ImageVector, title: String, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    NfCard(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                NfTile(icon = icon, size = 32.dp)
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+private fun SettingsCard(icon: ImageVector, title: String, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    NfCard(padding = 16.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            NfTile(icon = icon, size = 32.dp)
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            content()
         }
+        Spacer(Modifier.height(12.dp))
+        content()
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(NfRadius.button))
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = nfSwitchColors())
     }
 }
 
@@ -260,7 +323,9 @@ private fun SettingsSection(icon: ImageVector, title: String, subtitle: String? 
 fun SettingsScreen(state: NoteFlowUiState, vm: NoteFlowViewModel, onRequestPinSetup: () -> Unit) {
     val bottomClearance = LocalBottomBarClearance.current
     val scheme = MaterialTheme.colorScheme
-    var serverDraft by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
+    var draftMode by remember(state.serverMode) { mutableStateOf(state.serverMode) }
+    var draftUrl by remember(state.customServerUrl) { mutableStateOf(state.customServerUrl) }
+    var pendingSwitch by remember { mutableStateOf<Pair<ServerMode, String>?>(null) }
 
     Column(
         modifier = Modifier
@@ -268,54 +333,62 @@ fun SettingsScreen(state: NoteFlowUiState, vm: NoteFlowViewModel, onRequestPinSe
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(bottom = bottomClearance + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(top = 12.dp, bottom = bottomClearance + 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Spacer(Modifier.height(2.dp))
-        ScreenHeader(title = "Settings", subtitle = null)
+        NfScreenHeader(title = "Settings", subtitle = null)
 
-        NfCard(modifier = Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        NfCard(padding = 14.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    modifier = Modifier.size(46.dp).clip(RoundedCornerShape(NfRadius.lg)).background(scheme.primary),
+                    modifier = Modifier.size(46.dp).clip(CircleShape).background(scheme.primary),
                     contentAlignment = Alignment.Center
                 ) {
                     Text((state.user?.username ?: "U").take(2).uppercase(), color = Color.White, style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(state.user?.username.orEmpty(), style = MaterialTheme.typography.titleMedium)
-                    Text(state.user?.email.orEmpty(), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    Text(state.user?.username.orEmpty(), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(state.user?.email.orEmpty(), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                NfButton(text = "Sign out", icon = Icons.AutoMirrored.Rounded.Logout, style = NfButtonStyle.Danger, onClick = { vm.logout() }, height = 36.dp)
+                NfSecondaryButton(
+                    text = "Sign out",
+                    icon = Icons.AutoMirrored.Rounded.Logout,
+                    tint = scheme.error,
+                    onClick = { vm.logout() },
+                    height = 36.dp
+                )
             }
         }
 
-        SettingsSection(Icons.Rounded.Palette, "Appearance", "Gallery Daylight and One Dark Pro with 9 accents.") {
-            NfSegmented(
-                options = listOf(ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark", ThemeMode.SYSTEM to "System"),
+        SettingsCard(Icons.Rounded.Palette, "Appearance", "Gallery Daylight and One Dark Pro with 9 accents.") {
+            NfChoiceChips(
+                options = listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"),
                 selected = state.themeMode,
                 onSelect = { vm.setThemeMode(it) }
             )
-            Text("Accent color", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(12.dp))
+            Text("Accent color", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 NOTEFLOW_ACCENT_PRESETS.forEach { preset ->
                     val selected = state.accentHex.equals(preset.hex, ignoreCase = true)
-                    val color = NoteFlowColors.parseHex(preset.hex)
-                    val scale by animateFloatAsState(if (selected) 1f else 0.92f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "accentScale")
+                    val scale by animateFloatAsState(if (selected) 1.08f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium), label = "accentScale")
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .aspectRatio(1f)
                             .graphicsLayer {
                                 scaleX = scale
                                 scaleY = scale
                             }
-                            .nfClickable(pressedScale = 0.88f) { vm.setAccentHex(preset.hex) }
-                            .border(if (selected) 2.dp else 0.dp, if (selected) scheme.onSurface else Color.Transparent, RoundedCornerShape(NfRadius.md))
-                            .padding(if (selected) 3.dp else 0.dp)
-                            .clip(RoundedCornerShape(if (selected) 5.dp else NfRadius.md))
-                            .background(color),
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(NoteFlowColors.parseHex(preset.hex))
+                            .border(if (selected) 2.5.dp else 0.dp, scheme.onSurface, CircleShape)
+                            .clickable { vm.setAccentHex(preset.hex) },
                         contentAlignment = Alignment.Center
                     ) {
                         if (selected) Icon(Icons.Rounded.Check, contentDescription = preset.name, tint = Color.White, modifier = Modifier.size(15.dp))
@@ -324,47 +397,115 @@ fun SettingsScreen(state: NoteFlowUiState, vm: NoteFlowViewModel, onRequestPinSe
             }
         }
 
-        SettingsSection(
+        SettingsCard(
             Icons.Rounded.Lock,
             "Note lock & biometrics",
             if (state.hasPinCode) "Your vault PIN is active and synced across devices." else "No vault PIN configured yet."
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NfButton(
+                NfSecondaryButton(
                     text = if (state.hasPinCode) "Change PIN" else "Set vault PIN",
                     icon = Icons.Rounded.Key,
-                    style = NfButtonStyle.Secondary,
                     onClick = onRequestPinSetup,
-                    height = 38.dp
+                    modifier = Modifier.weight(1f)
                 )
                 if (state.hasPinCode) {
-                    NfButton(text = "Remove PIN", style = NfButtonStyle.Danger, onClick = { vm.removePinCode() }, height = 38.dp)
+                    NfSecondaryButton(
+                        text = "Remove PIN",
+                        icon = Icons.Rounded.DeleteOutline,
+                        tint = scheme.error,
+                        onClick = { vm.removePinCode() },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
-            NfSwitchRow(title = "Fingerprint / face unlock", subtitle = "Open the vault with device biometrics.", checked = state.biometricEnabled, onCheckedChange = { vm.setBiometricEnabled(it) })
-            NfSwitchRow(title = "Auto-relock vault", subtitle = "Lock protected notes when you leave the app.", checked = state.user?.autoRelock == true, onCheckedChange = { vm.setAutoRelock(it) })
+            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = scheme.outline)
+            SwitchRow(
+                title = "Fingerprint / face unlock",
+                subtitle = "Open the vault with device biometrics.",
+                checked = state.biometricEnabled,
+                onCheckedChange = { vm.setBiometricEnabled(it) }
+            )
+            SwitchRow(
+                title = "Auto-relock vault",
+                subtitle = "Lock protected notes when you leave the app.",
+                checked = state.user?.autoRelock == true,
+                onCheckedChange = { vm.setAutoRelock(it) }
+            )
         }
 
-        SettingsSection(Icons.Rounded.Dns, "Server & offline sync") {
+        SettingsCard(Icons.Rounded.Dns, "Server & sync", "Signed in to ${state.serverLabel}") {
+            ServerModeDropdown(
+                mode = draftMode,
+                onSelect = { mode ->
+                    vm.clearServerCheck()
+                    if (mode == ServerMode.CLOUD && state.serverMode != ServerMode.CLOUD) {
+                        pendingSwitch = ServerMode.CLOUD to ""
+                    } else {
+                        draftMode = mode
+                    }
+                }
+            )
+            AnimatedVisibility(
+                visible = draftMode == ServerMode.CUSTOM,
+                enter = expandVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                exit = shrinkVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+            ) {
+                Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = draftUrl,
+                        onValueChange = { draftUrl = it },
+                        placeholder = { Text(ServerConfig.PLACEHOLDER) },
+                        leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                        singleLine = true,
+                        shape = NfFieldShape,
+                        colors = nfOutlinedFieldColors(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ServerCheckStatus(
+                            isChecking = state.isCheckingServer,
+                            result = state.serverCheck,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        NfSecondaryButton(
+                            text = "Connect",
+                            icon = Icons.Rounded.Link,
+                            height = 40.dp,
+                            onClick = {
+                                val url = draftUrl
+                                vm.checkServer(ServerMode.CUSTOM, url) { ok ->
+                                    if (ok && !vm.isCurrentServer(ServerMode.CUSTOM, url)) pendingSwitch = ServerMode.CUSTOM to url
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 NfChip(
                     text = if (state.isOffline) "Offline" else "Connected",
                     icon = if (state.isOffline) Icons.Rounded.CloudOff else Icons.Rounded.CloudDone,
                     tint = if (state.isOffline) Color(0xFFF59E0B) else NoteFlowColors.SuccessGreen
                 )
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    if (state.pendingOpsCount > 0) "${state.pendingOpsCount} change(s) queued" else "All notes synced",
+                    if (state.pendingOpsCount > 0) "${state.pendingOpsCount} change(s) waiting to sync" else "All notes synced",
                     style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                NfTextField(value = serverDraft, onValueChange = { serverDraft = it }, placeholder = "https://notes.yourdomain.com", modifier = Modifier.weight(1f), height = 42.dp)
-                NfButton(text = "Save", style = NfButtonStyle.Secondary, onClick = { vm.updateServerUrl(serverDraft) }, height = 42.dp)
-            }
-            NfButton(text = if (state.isSyncing) "Syncing…" else "Sync now", icon = Icons.Rounded.Sync, loading = state.isSyncing, onClick = { vm.syncNow() }, modifier = Modifier.fillMaxWidth(), height = 40.dp)
+            Spacer(Modifier.height(12.dp))
+            NfPrimaryButton(
+                text = if (state.isSyncing) "Syncing…" else "Sync now",
+                icon = Icons.Rounded.Sync,
+                loading = state.isSyncing,
+                onClick = { vm.syncNow() },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         Text(
@@ -372,6 +513,35 @@ fun SettingsScreen(state: NoteFlowUiState, vm: NoteFlowViewModel, onRequestPinSe
             style = MaterialTheme.typography.bodySmall,
             color = scheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+    }
+
+    pendingSwitch?.let { (mode, url) ->
+        val target = ServerConfig.displayName(mode, ServerConfig.normalize(url))
+        AlertDialog(
+            onDismissRequest = { pendingSwitch = null },
+            icon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
+            iconContentColor = scheme.primary,
+            title = { Text("Switch to $target?") },
+            text = {
+                Text(
+                    buildString {
+                        append("You'll be signed out of ${state.serverLabel} and can sign in to $target.")
+                        if (state.pendingOpsCount > 0) append(" ${state.pendingOpsCount} unsynced change(s) on this device will be discarded.")
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingSwitch = null
+                    vm.switchServer(mode, url)
+                }) { Text("Switch & sign out") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSwitch = null }) { Text("Cancel") }
+            },
+            shape = RoundedCornerShape(NfRadius.sheet),
+            containerColor = scheme.surface
         )
     }
 }
@@ -436,94 +606,94 @@ fun PinDialog(
     }
 
     Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(NfRadius.xl))
-                .background(scheme.surface)
-                .border(1.dp, scheme.outline, RoundedCornerShape(NfRadius.xl))
-                .padding(22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Surface(
+            shape = RoundedCornerShape(NfRadius.sheet),
+            color = scheme.surface,
+            border = BorderStroke(1.dp, scheme.outline),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            NfTile(icon = if (isSetup) Icons.Rounded.Shield else Icons.Rounded.Lock, tint = NoteFlowColors.VaultViolet, size = 48.dp)
-            Text(
-                when {
-                    !isSetup -> "Unlock vault"
-                    firstPin == null -> "Create vault PIN"
-                    else -> "Confirm vault PIN"
-                },
-                style = MaterialTheme.typography.titleLarge,
-                color = scheme.onSurface
-            )
-            Text(
-                if (isSetup && firstPin == null) "Protect private notes with a PIN synced across devices." else "Enter your $activeLen-digit PIN.",
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            if (isSetup && firstPin == null) {
-                NfSegmented(
-                    options = listOf(4 to "4-digit", 6 to "6-digit"),
-                    selected = targetLen,
-                    onSelect = {
-                        targetLen = it
-                        pin = ""
-                    },
-                    modifier = Modifier.width(200.dp)
-                )
-            }
-            Row(
-                modifier = Modifier.padding(vertical = 6.dp).graphicsLayer { translationX = if (shakeKey == 0) 0f else shake * density },
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                repeat(activeLen) { idx ->
-                    val filled = idx < pin.length
-                    val dotScale by animateFloatAsState(if (filled) 1.15f else 1f, spring(dampingRatio = 0.45f, stiffness = 700f), label = "pinDot")
-                    Box(
-                        Modifier
-                            .size(14.dp)
-                            .graphicsLayer {
-                                scaleX = dotScale
-                                scaleY = dotScale
-                            }
-                            .rotate(if (filled) 45f else 0f)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(if (filled) scheme.primary else scheme.surfaceVariant)
-                            .border(1.5.dp, if (filled) scheme.primary else nfBorderStrong(), RoundedCornerShape(3.dp))
+                NfTile(icon = if (isSetup) Icons.Rounded.Shield else Icons.Rounded.Lock, tint = NoteFlowColors.VaultViolet, size = 48.dp)
+                Text(
+                    when {
+                        !isSetup -> "Unlock vault"
+                        firstPin == null -> "Create vault PIN"
+                        else -> "Confirm vault PIN"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    color = scheme.onSurface
+                )
+                Text(
+                    if (isSetup && firstPin == null) "Protect private notes with a PIN synced across devices." else "Enter your $activeLen-digit PIN.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                if (isSetup && firstPin == null) {
+                    NfChoiceChips(
+                        options = listOf(4 to "4-digit", 6 to "6-digit"),
+                        selected = targetLen,
+                        onSelect = {
+                            targetLen = it
+                            pin = ""
+                        },
+                        modifier = Modifier.width(220.dp)
                     )
                 }
-            }
-            Text(error.orEmpty(), color = NoteFlowColors.DangerRed, style = MaterialTheme.typography.labelMedium, modifier = Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier.padding(vertical = 6.dp).graphicsLayer { translationX = if (shakeKey == 0) 0f else shake * density },
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    repeat(activeLen) { idx ->
+                        val filled = idx < pin.length
+                        val dotScale by animateFloatAsState(if (filled) 1.15f else 1f, spring(dampingRatio = 0.45f, stiffness = 700f), label = "pinDot")
+                        Box(
+                            Modifier
+                                .size(14.dp)
+                                .graphicsLayer {
+                                    scaleX = dotScale
+                                    scaleY = dotScale
+                                }
+                                .clip(CircleShape)
+                                .background(if (filled) scheme.primary else scheme.surfaceVariant)
+                                .border(1.5.dp, if (filled) scheme.primary else nfBorderStrong(), CircleShape)
+                        )
+                    }
+                }
+                Text(error.orEmpty(), color = scheme.error, style = MaterialTheme.typography.labelMedium, modifier = Modifier.height(18.dp))
 
-            val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("", "0", "DEL"))
-            rows.forEach { row ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { key ->
-                        if (key.isEmpty()) {
-                            Spacer(Modifier.weight(1f))
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .nfClickable(pressedScale = 0.92f) { press(key) }
-                                    .height(52.dp)
-                                    .clip(RoundedCornerShape(NfRadius.md))
-                                    .background(scheme.surfaceVariant)
-                                    .border(1.dp, scheme.outline, RoundedCornerShape(NfRadius.md)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (key == "DEL") {
-                                    Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Delete", tint = scheme.onSurfaceVariant)
-                                } else {
-                                    Text(key, style = MaterialTheme.typography.titleLarge, color = scheme.onSurface)
+                val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("", "0", "DEL"))
+                rows.forEach { row ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { key ->
+                            if (key.isEmpty()) {
+                                Spacer(Modifier.weight(1f))
+                            } else {
+                                Surface(
+                                    onClick = { press(key) },
+                                    shape = RoundedCornerShape(NfRadius.button),
+                                    color = scheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, scheme.outline),
+                                    modifier = Modifier.weight(1f).height(52.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (key == "DEL") {
+                                            Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Delete", tint = scheme.onSurfaceVariant)
+                                        } else {
+                                            Text(key, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
             }
-            NfButton(text = "Cancel", style = NfButtonStyle.Ghost, onClick = onDismiss, height = 38.dp)
         }
     }
 }

@@ -11,9 +11,44 @@ class LocalStore(context: Context) {
     private val cacheDir = File(context.filesDir, "noteflow_cache").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    var serverUrl: String
-        get() = prefs.getString("server_url", null)?.takeIf { it.isNotBlank() } ?: BuildConfig.NOTEFLOW_SERVER_URL
-        set(value) = prefs.edit().putString("server_url", normalizeServerUrl(value)).apply()
+    init {
+        migrateServerPrefs()
+    }
+
+    /** Older builds stored a single `server_url`; split it into mode + custom URL once. */
+    private fun migrateServerPrefs() {
+        if (prefs.contains("server_mode")) return
+        val (mode, custom) = ServerConfig.migrate(prefs.getString("server_url", null), BuildConfig.NOTEFLOW_SERVER_URL)
+        prefs.edit()
+            .putString("server_mode", mode.name)
+            .putString("custom_server_url", custom)
+            .remove("server_url")
+            .apply()
+    }
+
+    var serverMode: ServerMode
+        get() = runCatching { ServerMode.valueOf(prefs.getString("server_mode", null) ?: "CLOUD") }.getOrDefault(ServerMode.CLOUD)
+        set(value) = prefs.edit().putString("server_mode", value.name).apply()
+
+    var customServerUrl: String
+        get() = prefs.getString("custom_server_url", null).orEmpty()
+        set(value) = prefs.edit().putString("custom_server_url", ServerConfig.normalize(value)).apply()
+
+    /** The URL requests go to. Never display it; use [ServerConfig.displayName]. */
+    val serverUrl: String
+        get() = ServerConfig.effectiveUrl(serverMode, customServerUrl, BuildConfig.NOTEFLOW_SERVER_URL)
+
+    var notesLayout: NotesLayout
+        get() = runCatching { NotesLayout.valueOf(prefs.getString("notes_layout", null) ?: "LIST") }.getOrDefault(NotesLayout.LIST)
+        set(value) = prefs.edit().putString("notes_layout", value.name).apply()
+
+    var notesGrouping: NoteGrouping
+        get() = runCatching { NoteGrouping.valueOf(prefs.getString("notes_grouping", null) ?: "NONE") }.getOrDefault(NoteGrouping.NONE)
+        set(value) = prefs.edit().putString("notes_grouping", value.name).apply()
+
+    var sortOrder: SortOrder
+        get() = runCatching { SortOrder.valueOf(prefs.getString("notes_sort", null) ?: "UPDATED_AT") }.getOrDefault(SortOrder.UPDATED_AT)
+        set(value) = prefs.edit().putString("notes_sort", value.name).apply()
 
     var authToken: String?
         get() = prefs.getString("auth_token", null)
@@ -74,15 +109,7 @@ class LocalStore(context: Context) {
     }
 
     companion object {
-        fun normalizeServerUrl(raw: String): String {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) return BuildConfig.NOTEFLOW_SERVER_URL
-            val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
-                trimmed
-            } else {
-                "https://$trimmed"
-            }
-            return withScheme.trimEnd('/')
-        }
+        fun normalizeServerUrl(raw: String): String =
+            ServerConfig.normalize(raw).ifEmpty { ServerConfig.normalize(BuildConfig.NOTEFLOW_SERVER_URL) }
     }
 }

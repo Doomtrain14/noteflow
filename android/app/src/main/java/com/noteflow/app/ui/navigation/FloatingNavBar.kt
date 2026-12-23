@@ -1,7 +1,6 @@
 package com.noteflow.app.ui.navigation
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -13,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -62,16 +62,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.noteflow.app.data.NoteFlowTab
+import com.noteflow.app.ui.theme.NoteFlowColors
 import com.noteflow.app.ui.components.LocalShellHaze
 import com.noteflow.app.ui.components.noteflowGlass
-import com.noteflow.app.ui.theme.NoteFlowColors
 
+/** Shared state for the floating tab bar so screens can minimize/restore it. */
 class FloatingNavState {
     var minimized by mutableStateOf(false)
+    /** Hidden entirely, e.g. while a note is open in the editor. */
     var hidden by mutableStateOf(false)
 }
 
 val LocalFloatingNav = staticCompositionLocalOf { FloatingNavState() }
+
+/** Bottom space scrollable screens must reserve so their last item clears the floating tab bar. */
 val LocalBottomBarClearance = compositionLocalOf { 0.dp }
 
 val FloatingNavBarHeight: Dp = 64.dp
@@ -84,6 +88,10 @@ data class FloatingNavItem(
     val unselectedIcon: ImageVector
 )
 
+/**
+ * Reddit-style behaviour: scrolling content down minimizes the bar, scrolling up restores it.
+ * Only finger-driven scrolls count, so flings and programmatic scrolls never toggle it.
+ */
 @Composable
 fun rememberFloatingNavScrollConnection(state: FloatingNavState): NestedScrollConnection = remember(state) {
     object : NestedScrollConnection {
@@ -119,7 +127,9 @@ fun NoteFlowFloatingNavBar(
     val haptics = LocalHapticFeedback.current
     val primary = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val glassBg = if (darkTheme) Color(0xFF21252B).copy(alpha = 0.95f) else Color.White.copy(alpha = 0.97f)
+    // Crisp iOS-style chrome: near-opaque glass with a visible hairline instead of a drop shadow.
+    val glass = if (darkTheme) Color(0xFF21252B).copy(alpha = 0.95f) else Color.White.copy(alpha = 0.97f)
+    val hairline = if (darkTheme) Color.White.copy(alpha = 0.16f) else Color(0xFF0F131A).copy(alpha = 0.14f)
     val activeIndex = items.indexOfFirst { it.tab == activeTab }.coerceAtLeast(0)
     val activeItem = items.getOrNull(activeIndex)
 
@@ -137,56 +147,57 @@ fun NoteFlowFloatingNavBar(
     ) { isMinimized ->
         if (isMinimized && activeItem != null) {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Surface(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onExpand()
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.noteflowGlass(LocalShellHaze.current, RoundedCornerShape(14.dp), darkTheme)
+            Surface(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onExpand()
+                },
+                shape = CircleShape,
+                color = Color.Transparent,
+                // A transparent surface would otherwise inherit black text, unreadable on dark glass.
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.noteflowGlass(LocalShellHaze.current, CircleShape, darkTheme)
+            ) {
+                Row(
+                    modifier = Modifier.height(50.dp).padding(start = 7.dp, end = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.height(50.dp).padding(start = 7.dp, end = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box {
-                            Box(
-                                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(primary),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(activeItem.selectedIcon, contentDescription = activeItem.label, tint = Color.White, modifier = Modifier.size(19.dp))
-                            }
-                            if (badges.values.any { it > 0 }) {
-                                Box(
-                                    Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(11.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                        .background(glassBg)
-                                        .padding(2.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                        .background(NoteFlowColors.DangerRed)
-                                )
-                            }
+                    Box {
+                        Box(
+                            modifier = Modifier.size(36.dp).clip(CircleShape).background(primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(activeItem.selectedIcon, contentDescription = activeItem.label, tint = Color.White, modifier = Modifier.size(19.dp))
                         }
-                        Spacer(Modifier.width(9.dp))
-                        Text(activeItem.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Show tabs", tint = muted, modifier = Modifier.size(20.dp))
+                        if (badges.values.any { it > 0 }) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(11.dp)
+                                    .clip(CircleShape)
+                                    .background(glass)
+                                    .padding(2.dp)
+                                    .clip(CircleShape)
+                                    .background(NoteFlowColors.DangerRed)
+                            )
+                        }
                     }
+                    Spacer(Modifier.width(9.dp))
+                    Text(activeItem.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Show tabs", tint = muted, modifier = Modifier.size(20.dp))
                 }
+            }
             }
         } else {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(30.dp),
                 color = Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .widthIn(max = 560.dp)
                     .fillMaxWidth()
-                    .noteflowGlass(LocalShellHaze.current, RoundedCornerShape(16.dp), darkTheme)
+                    .noteflowGlass(LocalShellHaze.current, RoundedCornerShape(30.dp), darkTheme)
             ) {
                 BoxWithConstraints(modifier = Modifier.height(FloatingNavBarHeight).padding(horizontal = 6.dp)) {
                     val itemWidth = maxWidth / items.size.coerceAtLeast(1)
@@ -201,7 +212,7 @@ fun NoteFlowFloatingNavBar(
                             .width(itemWidth)
                             .fillMaxHeight()
                             .padding(horizontal = 3.dp, vertical = 7.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(22.dp))
                             .background(primary.copy(alpha = 0.15f))
                     )
                     Row(modifier = Modifier.fillMaxSize()) {
@@ -217,7 +228,7 @@ fun NoteFlowFloatingNavBar(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(22.dp))
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
@@ -244,10 +255,10 @@ fun NoteFlowFloatingNavBar(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(5.dp))
-                                                .background(glassBg)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(glass)
                                                 .padding(1.5.dp)
-                                                .clip(RoundedCornerShape(5.dp))
+                                                .clip(RoundedCornerShape(999.dp))
                                                 .background(NoteFlowColors.DangerRed)
                                                 .widthIn(min = 16.dp)
                                                 .height(16.dp)

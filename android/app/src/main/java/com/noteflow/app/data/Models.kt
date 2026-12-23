@@ -69,7 +69,9 @@ data class Note(
     val shareCanEdit: Boolean = false,
     val deletedAt: String? = null,
     val createdAt: String = "",
-    val updatedAt: String = ""
+    val updatedAt: String = "",
+    /** Last `updated` value acknowledged by the server; the base for offline conflict detection. */
+    val serverUpdatedAt: String? = null
 ) {
     fun plainTextSummary(): String = blocks.mapNotNull { b ->
         when (b.type) {

@@ -17,14 +17,20 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class ApiException(val statusCode: Int, message: String) : IOException(message)
 
@@ -56,7 +62,7 @@ class PocketBaseClient(
     }
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
-        http.newCall(request).execute().use { res ->
+        awaitCall(http.newCall(request)).use { res ->
             val body = res.body?.string().orEmpty()
             if (!res.isSuccessful) {
                 val msg = runCatching { json.decodeFromString<PbErrorResponse>(body).message }
@@ -69,9 +75,31 @@ class PocketBaseClient(
         }
     }
 
+    /** Cancelling the coroutine cancels the HTTP call, and the caller sees a CancellationException. */
+    private suspend fun awaitCall(call: Call): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { runCatching { call.cancel() } }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isActive) cont.resume(response) else response.close()
+            }
+        })
+    }
+
     suspend fun healthCheck(serverUrl: String = base()): Boolean = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url("${serverUrl.trimEnd('/')}/api/health").get().build()
-        runCatching { http.newCall(req).execute().use { it.isSuccessful } }.getOrDefault(false)
+        val req = try {
+            Request.Builder().url("${serverUrl.trimEnd('/')}/api/health").get().build()
+        } catch (_: IllegalArgumentException) {
+            return@withContext false
+        }
+        try {
+            awaitCall(http.newCall(req)).use { it.isSuccessful }
+        } catch (e: IOException) {
+            false
+        }
     }
 
     suspend fun login(identifier: String, password: String): Pair<String, NoteUser> {
@@ -340,6 +368,9 @@ class PocketBaseClient(
         createdAt = obj["created"]?.jsonPrimitive?.contentOrNull.orEmpty()
     )
 
+    /** Parses a notes record returned by create/update/fetch, including PocketBase created/updated. */
+    fun noteFromRecord(obj: JsonObject): Note = parseNote(obj)
+
     private fun parseNote(obj: JsonObject): Note {
         val blocksEl = obj["blocks"]
         val blocksArr = when (blocksEl) {
@@ -423,7 +454,8 @@ class PocketBaseClient(
             shareCanEdit = obj["share_can_edit"]?.jsonPrimitive?.booleanOrNull ?: false,
             deletedAt = obj["deleted_at"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
             createdAt = obj["created"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            updatedAt = obj["updated"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            updatedAt = obj["updated"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            serverUpdatedAt = obj["updated"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
         )
     }
 }

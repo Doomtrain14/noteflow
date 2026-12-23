@@ -67,6 +67,11 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        vm.onAppForegrounded()
+    }
+
     override fun onStop() {
         super.onStop()
         vm.onAppBackgrounded()

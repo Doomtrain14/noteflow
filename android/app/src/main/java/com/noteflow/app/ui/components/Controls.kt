@@ -1,29 +1,54 @@
 package com.noteflow.app.ui.components
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,35 +56,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import com.noteflow.app.ui.theme.NoteFlowColors
+import androidx.compose.foundation.clickable
 
-/** Shared radius scale (matches web Tailwind `rounded-*` and iOS NFRadius). */
+/** Shared radius scale (Sanka): chips 8, buttons 10, fields/cards/menus 12, sheets 14. */
 object NfRadius {
-    val xs = 4.dp
-    val sm = 6.dp
-    val md = 8.dp
-    val lg = 10.dp
-    val xl = 14.dp
-    val bar = 16.dp
+    val chip = 8.dp
+    val button = 10.dp
+    val field = 12.dp
+    val card = 12.dp
+    val sheet = 14.dp
 }
 
 @Composable
@@ -69,13 +88,13 @@ fun isDarkCanvas(): Boolean = MaterialTheme.colorScheme.background.luminance() <
 @Composable
 fun nfBorderStrong(): Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDarkCanvas()) 0.3f else 0.22f)
 
-/** Tap handling without the Material ripple: a quick spring press-scale like the web and iOS apps. */
-fun Modifier.nfClickable(enabled: Boolean = true, pressedScale: Float = 0.96f, onClick: () -> Unit): Modifier = composed {
+/** Tap handling without the Material ripple: a quick spring press-scale (used for swatches). */
+fun Modifier.nfClickable(enabled: Boolean = true, pressedScale: Float = 0.94f, onClick: () -> Unit): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 700f),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "nfPress"
     )
     this
@@ -86,66 +105,172 @@ fun Modifier.nfClickable(enabled: Boolean = true, pressedScale: Float = 0.96f, o
         .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
 }
 
-enum class NfButtonStyle { Primary, Secondary, Danger, Ghost }
-
 @Composable
-fun NfButton(
+fun NfPrimaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    style: NfButtonStyle = NfButtonStyle.Primary,
     icon: ImageVector? = null,
     enabled: Boolean = true,
     loading: Boolean = false,
     height: Dp = 44.dp
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(NfRadius.md)
-    val danger = NoteFlowColors.DangerRed
-    val bg: Brush
-    val fg: Color
-    val border: Color
-    when (style) {
-        NfButtonStyle.Primary -> {
-            bg = Brush.verticalGradient(listOf(scheme.primary, lerp(scheme.primary, Color.Black, 0.14f)))
-            fg = Color.White
-            border = Color.White.copy(alpha = 0.16f)
-        }
-        NfButtonStyle.Secondary -> {
-            bg = SolidColor(scheme.surfaceVariant)
-            fg = scheme.onSurface
-            border = nfBorderStrong()
-        }
-        NfButtonStyle.Danger -> {
-            bg = SolidColor(danger.copy(alpha = 0.12f))
-            fg = danger
-            border = danger.copy(alpha = 0.3f)
-        }
-        NfButtonStyle.Ghost -> {
-            bg = SolidColor(Color.Transparent)
-            fg = scheme.primary
-            border = Color.Transparent
-        }
-    }
-    Row(
-        modifier = modifier
-            .nfClickable(enabled = enabled && !loading, onClick = onClick)
-            .alpha(if (enabled) 1f else 0.5f)
-            .height(height)
-            .then(if (style == NfButtonStyle.Primary) Modifier.shadow(4.dp, shape, spotColor = scheme.primary) else Modifier)
-            .clip(shape)
-            .background(bg)
-            .border(1.dp, border, shape)
-            .padding(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "primaryBtnScale"
+    )
+
+    Button(
+        onClick = onClick,
+        enabled = enabled && !loading,
+        interactionSource = interaction,
+        modifier = modifier.height(height).scale(scale),
+        shape = RoundedCornerShape(NfRadius.button),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
+        )
     ) {
         if (loading) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = fg, strokeWidth = 2.dp)
-        } else if (icon != null) {
-            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(17.dp))
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.2.dp,
+                color = MaterialTheme.colorScheme.onPrimary
+            )
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (icon != null) {
+                    Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+            }
         }
-        Text(text, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1)
+    }
+}
+
+/** Elevated fill + 1 dp outline. Pass `tint = MaterialTheme.colorScheme.error` for the danger variant. */
+@Composable
+fun NfSecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    height: Dp = 44.dp
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "secondaryBtnScale"
+    )
+
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = modifier.height(height).scale(scale),
+        shape = RoundedCornerShape(NfRadius.button),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = tint
+        )
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/** Sanka card: surface fill, 1 dp hairline, radius 12, animated size changes. */
+@Composable
+fun NfCard(
+    modifier: Modifier = Modifier,
+    padding: Dp = 14.dp,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val body: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .animateContentSize(
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                )
+                .padding(padding),
+            content = content
+        )
+    }
+    val shape = RoundedCornerShape(NfRadius.card)
+    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = MaterialTheme.colorScheme.surface,
+            border = border,
+            content = body
+        )
+    } else {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = MaterialTheme.colorScheme.surface,
+            border = border,
+            content = body
+        )
+    }
+}
+
+/** 44×44 square header button: accent for the primary action ([+]), outlined surface otherwise. */
+@Composable
+fun NfSquareButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    size: Dp = 44.dp
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "squareBtnScale"
+    )
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = modifier.size(size).scale(scale),
+        shape = RoundedCornerShape(NfRadius.field),
+        color = if (primary) scheme.primary else scheme.surface,
+        contentColor = if (primary) scheme.onPrimary else scheme.onSurface,
+        border = if (primary) null else BorderStroke(1.dp, nfBorderStrong()),
+        interactionSource = interaction
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(if (primary) 24.dp else 21.dp))
+        }
     }
 }
 
@@ -158,277 +283,240 @@ fun NfIconButton(
     active: Boolean = false,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     activeTint: Color = MaterialTheme.colorScheme.primary,
-    size: Dp = 36.dp,
-    iconSize: Dp = 19.dp
+    size: Dp = 40.dp,
+    iconSize: Dp = 20.dp
 ) {
-    val bg by animateColorAsState(if (active) activeTint.copy(alpha = 0.15f) else Color.Transparent, label = "nfIconBg")
-    val fg by animateColorAsState(if (active) activeTint else tint, label = "nfIconFg")
-    Box(
-        modifier = modifier
-            .nfClickable(pressedScale = 0.9f, onClick = onClick)
-            .size(size)
-            .clip(RoundedCornerShape(NfRadius.md))
-            .background(bg),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = contentDescription, tint = fg, modifier = Modifier.size(iconSize))
-    }
-}
-
-@Composable
-fun NfTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    placeholder: String = "",
-    leadingIcon: ImageVector? = null,
-    trailing: (@Composable () -> Unit)? = null,
-    isPassword: Boolean = false,
-    singleLine: Boolean = true,
-    height: Dp = 46.dp,
-    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    keyboardActions: KeyboardActions = KeyboardActions.Default
-) {
-    val scheme = MaterialTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(NfRadius.md)
-    val border by animateColorAsState(if (focused) scheme.primary else scheme.outline, label = "nfFieldBorder")
-    val bg by animateColorAsState(if (focused) scheme.surface else scheme.surfaceVariant, label = "nfFieldBg")
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier,
-        singleLine = singleLine,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
-        cursorBrush = SolidColor(scheme.primary),
-        visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = keyboardOptions,
-        keyboardActions = keyboardActions,
-        interactionSource = interaction,
-        decorationBox = { inner ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = height)
-                    .clip(shape)
-                    .background(bg)
-                    .border(if (focused) 1.5.dp else 1.dp, border, shape)
-                    .padding(start = 12.dp, end = if (trailing != null) 4.dp else 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (leadingIcon != null) {
-                    Icon(leadingIcon, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                }
-                Box(modifier = Modifier.weight(1f).padding(vertical = 10.dp)) {
-                    if (value.isEmpty()) {
-                        Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant.copy(alpha = 0.7f), maxLines = 1)
-                    }
-                    inner()
-                }
-                trailing?.invoke()
-            }
-        }
-    )
-}
-
-@Composable
-fun NfSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(7.dp)
-    val track by animateColorAsState(if (checked) scheme.primary else scheme.surfaceVariant, animationSpec = tween(220), label = "nfSwitchTrack")
-    val border by animateColorAsState(if (checked) Color.Transparent else nfBorderStrong(), label = "nfSwitchBorder")
-    val offset by animateDpAsState(
-        targetValue = if (checked) 18.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 520f),
-        label = "nfSwitchThumb"
-    )
-    Box(
-        modifier = modifier
-            .size(width = 42.dp, height = 24.dp)
-            .clip(shape)
-            .background(track)
-            .border(1.dp, border, shape)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onCheckedChange(!checked) }
-            .padding(3.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Box(
-            Modifier
-                .offset(x = offset)
-                .size(18.dp)
-                .shadow(1.5.dp, RoundedCornerShape(5.dp))
-                .clip(RoundedCornerShape(5.dp))
-                .background(Color.White)
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.size(size),
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = if (active) activeTint.copy(alpha = 0.14f) else Color.Transparent,
+            contentColor = if (active) activeTint else tint
         )
-    }
-}
-
-@Composable
-fun NfSwitchRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, subtitle: String? = null) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onCheckedChange(!checked) },
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        NfSwitch(checked = checked, onCheckedChange = onCheckedChange)
+        Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(iconSize))
     }
 }
 
-@Composable
-fun NfCheckbox(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, size: Dp = 22.dp) {
-    val primary = MaterialTheme.colorScheme.primary
-    val shape = RoundedCornerShape(5.dp)
-    val bg by animateColorAsState(if (checked) primary else Color.Transparent, label = "nfCheckBg")
-    val border by animateColorAsState(if (checked) primary else nfBorderStrong(), label = "nfCheckBorder")
-    val checkScale by animateFloatAsState(
-        targetValue = if (checked) 1f else 0.3f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = 650f),
-        label = "nfCheckScale"
-    )
-    Box(
-        modifier = modifier
-            .nfClickable(pressedScale = 0.86f) { onCheckedChange(!checked) }
-            .size(size)
-            .clip(shape)
-            .background(bg)
-            .border(1.5.dp, border, shape),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            Icons.Rounded.Check,
-            contentDescription = if (checked) "Checked" else "Unchecked",
-            tint = Color.White,
-            modifier = Modifier
-                .size(size * 0.78f)
-                .graphicsLayer {
-                    scaleX = checkScale
-                    scaleY = checkScale
-                    alpha = if (checked) 1f else 0f
-                }
-        )
-    }
-}
-
-/** Segmented control with a spring-sliding thumb (same as web `Segmented` and iOS `NFSegmented`). */
-@Composable
-fun <T> NfSegmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    val dark = isDarkCanvas()
-    val index = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(38.dp)
-            .clip(RoundedCornerShape(NfRadius.md))
-            .background(scheme.surfaceVariant)
-            .border(1.dp, scheme.outline, RoundedCornerShape(NfRadius.md))
-            .padding(3.dp)
-    ) {
-        val segment = maxWidth / options.size.coerceAtLeast(1)
-        val x by animateDpAsState(
-            targetValue = segment * index,
-            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-            label = "nfSegThumb"
-        )
-        Box(
-            Modifier
-                .offset(x = x)
-                .width(segment)
-                .fillMaxHeight()
-                .shadow(1.5.dp, RoundedCornerShape(6.dp))
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (dark) Color(0xFF3A414C) else scheme.surface)
-        )
-        Row(Modifier.fillMaxSize()) {
-            options.forEachIndexed { i, (value, label) ->
-                val color by animateColorAsState(if (i == index) scheme.onSurface else scheme.onSurfaceVariant, label = "nfSegText")
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(value) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(label, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
-}
-
+/** Small read-only (or tappable) chip, radius 8. */
 @Composable
 fun NfChip(
     text: String,
     modifier: Modifier = Modifier,
-    selected: Boolean = false,
     icon: ImageVector? = null,
     tint: Color? = null,
-    outlined: Boolean = false,
     onClick: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(NfRadius.sm)
-    val bg by animateColorAsState(
-        when {
-            selected -> scheme.primary
-            tint != null -> tint.copy(alpha = 0.14f)
-            outlined -> Color.Transparent
-            else -> scheme.surfaceVariant
-        },
-        label = "nfChipBg"
-    )
-    val fg by animateColorAsState(
-        when {
-            selected -> Color.White
-            tint != null -> tint
-            else -> scheme.onSurfaceVariant
-        },
-        label = "nfChipFg"
-    )
-    Row(
-        modifier = modifier
-            .then(if (onClick != null) Modifier.nfClickable(pressedScale = 0.94f, onClick = onClick) else Modifier)
-            .clip(shape)
-            .background(bg)
-            .then(if (outlined || (!selected && tint == null && onClick != null)) Modifier.border(1.dp, scheme.outline, shape) else Modifier)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(13.dp))
-        Text(text, style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1)
+    val bg = tint?.copy(alpha = 0.14f) ?: scheme.surfaceVariant
+    val fg = tint ?: scheme.onSurfaceVariant
+    val content: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(13.dp))
+            Text(text, style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    if (onClick != null) {
+        Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(NfRadius.chip), color = bg, content = content)
+    } else {
+        Surface(modifier = modifier, shape = RoundedCornerShape(NfRadius.chip), color = bg, content = content)
+    }
+}
+
+/** Material FilterChip row used for segmented choices (theme mode, PIN length, sign-in mode). */
+@Composable
+fun <T> NfChoiceChips(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (value, label) ->
+            FilterChip(
+                selected = value == selected,
+                onClick = { onSelect(value) },
+                label = { Text(label, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1) },
+                shape = RoundedCornerShape(NfRadius.chip),
+                colors = nfFilterChipColors(),
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }
 
 @Composable
-fun NfCard(
+fun nfFilterChipColors() = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+    selectedLabelColor = MaterialTheme.colorScheme.primary,
+    selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+    iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    labelColor = MaterialTheme.colorScheme.onSurface
+)
+
+/** Material Switch with the scheme colours, plus a visible unchecked thumb on the faint hairline palette. */
+@Composable
+fun nfSwitchColors(): SwitchColors = SwitchDefaults.colors(
+    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+    uncheckedBorderColor = nfBorderStrong()
+)
+
+/** Anchored Material dropdown with the Sanka menu look (radius 12, hairline, soft shadow). */
+@Composable
+fun NfDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    background: Color = MaterialTheme.colorScheme.surface,
-    borderColor: Color = MaterialTheme.colorScheme.outline,
-    borderWidth: Dp = 1.dp,
-    onClick: (() -> Unit)? = null,
-    stripe: Color? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(NfRadius.lg)
-    Column(
-        modifier = modifier
-            .then(if (onClick != null) Modifier.nfClickable(pressedScale = 0.985f, onClick = onClick) else Modifier)
-            .clip(shape)
-            .background(background)
-            .then(if (stripe != null) Modifier.drawBehind { drawRect(stripe, size = Size(3.dp.toPx(), size.height)) } else Modifier)
-            .border(BorderStroke(borderWidth, borderColor), shape),
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        shape = RoundedCornerShape(NfRadius.field),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shadowElevation = 8.dp,
         content = content
+    )
+}
+
+@Composable
+fun NfMenuHeader(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
+    )
+}
+
+@Composable
+fun NfMenuItem(text: String, selected: Boolean, onClick: () -> Unit, icon: ImageVector? = null) {
+    val scheme = MaterialTheme.colorScheme
+    DropdownMenuItem(
+        text = {
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) scheme.primary else scheme.onSurface
+            )
+        },
+        onClick = onClick,
+        leadingIcon = icon?.let { ic -> { Icon(ic, contentDescription = null, tint = if (selected) scheme.primary else scheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) } },
+        trailingIcon = if (selected) {
+            { Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = scheme.primary, modifier = Modifier.size(18.dp)) }
+        } else {
+            null
+        },
+        contentPadding = MenuDefaults.DropdownMenuItemContentPadding,
+        modifier = Modifier.height(44.dp)
+    )
+}
+
+/** Colours for Material OutlinedTextField: visible resting outline, accent focus ring, surface fill. */
+@Composable
+fun nfOutlinedFieldColors() = OutlinedTextFieldDefaults.colors(
+    unfocusedBorderColor = nfBorderStrong(),
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+    focusedContainerColor = MaterialTheme.colorScheme.surface
+)
+
+val NfFieldShape = RoundedCornerShape(12.dp)
+
+/** Compact (44 dp) outlined search field: Material outlined container, radius 12, accent focus ring. */
+@Composable
+fun NfSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier
+) = NfCompactField(value, onValueChange, placeholder, modifier, leadingIcon = Icons.Rounded.Search, clearable = true, imeAction = ImeAction.Search)
+
+/** 44 dp single-line field with the Material outlined look, for rows that pair a field with a 44 dp button. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NfCompactField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    clearable: Boolean = false,
+    imeAction: ImeAction = ImeAction.Done,
+    onImeAction: () -> Unit = {}
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val colors = OutlinedTextFieldDefaults.colors(
+        unfocusedBorderColor = nfBorderStrong(),
+        focusedBorderColor = scheme.primary,
+        unfocusedContainerColor = scheme.surface,
+        focusedContainerColor = scheme.surface
+    )
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.height(44.dp),
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+        cursorBrush = SolidColor(scheme.primary),
+        interactionSource = interaction,
+        keyboardOptions = KeyboardOptions(imeAction = imeAction),
+        keyboardActions = KeyboardActions(onAny = { onImeAction() }),
+        decorationBox = { inner ->
+            OutlinedTextFieldDefaults.DecorationBox(
+                value = value,
+                innerTextField = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (leadingIcon != null) {
+                            Icon(leadingIcon, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (value.isEmpty()) {
+                                Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            inner()
+                        }
+                        if (clearable && value.isNotEmpty()) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Clear",
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(start = 6.dp)
+                                    .size(20.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onValueChange("") }
+                            )
+                        }
+                    }
+                },
+                enabled = true,
+                singleLine = true,
+                visualTransformation = VisualTransformation.None,
+                interactionSource = interaction,
+                colors = colors,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                container = {
+                    OutlinedTextFieldDefaults.Container(
+                        enabled = true,
+                        isError = false,
+                        interactionSource = interaction,
+                        colors = colors,
+                        shape = RoundedCornerShape(NfRadius.field)
+                    )
+                }
+            )
+        }
     )
 }
 
@@ -437,29 +525,11 @@ fun NfTile(icon: ImageVector, modifier: Modifier = Modifier, tint: Color = Mater
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(NfRadius.md))
+            .clip(RoundedCornerShape(NfRadius.button))
             .background(tint.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size * 0.5f))
-    }
-}
-
-@Composable
-fun NfFab(onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 54.dp, contentDescription: String = "New note") {
-    val primary = MaterialTheme.colorScheme.primary
-    val shape = RoundedCornerShape(NfRadius.xl)
-    Box(
-        modifier = modifier
-            .nfClickable(pressedScale = 0.9f, onClick = onClick)
-            .size(size)
-            .shadow(10.dp, shape, spotColor = primary, ambientColor = primary)
-            .clip(shape)
-            .background(Brush.verticalGradient(listOf(primary, lerp(primary, Color.Black, 0.14f))))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), shape),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(Icons.Rounded.Add, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(size * 0.46f))
     }
 }
 
@@ -473,18 +543,18 @@ fun NfEmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    NfCard(modifier = modifier.fillMaxWidth()) {
+    NfCard(modifier = modifier.fillMaxWidth(), padding = 24.dp) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(26.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             NfTile(icon = icon, tint = tint, size = 52.dp)
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(4.dp))
-                NfButton(text = actionLabel, onClick = onAction, height = 40.dp)
+                NfPrimaryButton(text = actionLabel, onClick = onAction, height = 40.dp)
             }
         }
     }
@@ -510,50 +580,20 @@ fun NfProgressBar(fraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
-/** Themed list picker used instead of Material dropdown menus. */
+/** Title + subtitle row used by the simple tab headers (Folders, Tags, Locked, Settings). */
 @Composable
-fun <T> NfSelectDialog(
-    title: String,
-    options: List<Pair<T, String>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(NfRadius.xl))
-                .background(scheme.surface)
-                .border(1.dp, scheme.outline, RoundedCornerShape(NfRadius.xl))
-                .padding(8.dp)
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
-            options.forEach { (value, label) ->
-                val active = value == selected
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(NfRadius.sm))
-                        .background(if (active) scheme.primary.copy(alpha = 0.12f) else Color.Transparent)
-                        .clickable {
-                            onSelect(value)
-                            onDismiss()
-                        }
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        label,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (active) scheme.primary else scheme.onSurface
-                    )
-                    if (active) Icon(Icons.Rounded.Check, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
-                }
+fun NfScreenHeader(title: String, subtitle: String?, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = trailing)
     }
 }

@@ -207,6 +207,17 @@ fun NoteFlowTheme(
             surfaceVariant = NoteFlowColors.ElevatedDark,
             onSurfaceVariant = NoteFlowColors.TextSecondaryDark,
             outline = NoteFlowColors.BorderDark,
+            outlineVariant = NoteFlowColors.BorderDark,
+            secondaryContainer = accent.copy(alpha = 0.22f),
+            onSecondaryContainer = NoteFlowColors.TextPrimaryDark,
+            // Material containers (menus, dialogs, switch tracks) built from the One Dark Pro tokens.
+            surfaceContainerLowest = NoteFlowColors.ChromeDark,
+            surfaceContainerLow = NoteFlowColors.SurfaceDark,
+            surfaceContainer = NoteFlowColors.ElevatedDark,
+            surfaceContainerHigh = NoteFlowColors.ElevatedDark,
+            surfaceContainerHighest = Color(0xFF3A414C),
+            inverseSurface = NoteFlowColors.TextPrimaryDark,
+            inverseOnSurface = NoteFlowColors.ChromeDark,
             error = Color(0xFFE06C75),
             onError = Color.White
         )
@@ -223,6 +234,17 @@ fun NoteFlowTheme(
             surfaceVariant = NoteFlowColors.ElevatedLight,
             onSurfaceVariant = NoteFlowColors.TextSecondaryLight,
             outline = NoteFlowColors.BorderLight,
+            outlineVariant = NoteFlowColors.BorderLight,
+            secondaryContainer = accent.copy(alpha = 0.14f),
+            onSecondaryContainer = accent,
+            // Material containers (menus, dialogs, switch tracks) built from the Gallery Daylight tokens.
+            surfaceContainerLowest = NoteFlowColors.SurfaceLight,
+            surfaceContainerLow = NoteFlowColors.CanvasLight,
+            surfaceContainer = NoteFlowColors.SurfaceLight,
+            surfaceContainerHigh = NoteFlowColors.SurfaceLight,
+            surfaceContainerHighest = NoteFlowColors.ElevatedLight,
+            inverseSurface = NoteFlowColors.SurfaceDark,
+            inverseOnSurface = NoteFlowColors.TextPrimaryDark,
             error = Color(0xFFE11D48),
             onError = Color.White
         )
