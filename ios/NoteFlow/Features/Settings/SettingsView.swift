@@ -9,6 +9,8 @@ struct SettingsView: View {
     @State private var serverCheck: ServerCheckResult?
     @State private var checkingServer = false
     @State private var confirmCloudSwitch = false
+    @State private var confirmSignOut = false
+    @State private var confirmRemovePin = false
     @Environment(\.nfAccent) private var accent
     @Environment(\.nfRevealEpoch) private var revealEpoch
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -39,7 +41,8 @@ struct SettingsView: View {
             .animation(.spring(response: 0.34, dampingFraction: 0.86), value: selectedMode)
             .animation(.spring(response: 0.34, dampingFraction: 0.86), value: serverCheck)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .scrollDismissesKeyboard(.immediately)
+        .nfDismissKeyboardOnTap()
         .background(NoteFlowColors.bgCanvas.ignoresSafeArea())
         .onAppear {
             selectedMode = vm.serverMode
@@ -50,6 +53,24 @@ struct SettingsView: View {
             Button("Switch & sign out", role: .destructive) { vm.useCloudServer() }
         } message: {
             Text("You'll be signed out of \(vm.serverDisplayName) and can sign in to NoteFlow Cloud.")
+        }
+        .alert("Sign out?", isPresented: $confirmSignOut) {
+            Button("Cancel", role: .cancel) {}
+            Button("Sign out", role: .destructive) {
+                NoteFlowHaptics.tap()
+                vm.logout()
+            }
+        } message: {
+            Text("Are you sure you want to sign out of NoteFlow?")
+        }
+        .alert("Remove Vault PIN?", isPresented: $confirmRemovePin) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove PIN", role: .destructive) {
+                NoteFlowHaptics.tap()
+                Task { await vm.removePinCode() }
+            }
+        } message: {
+            Text("Locked notes will require setting a new PIN before locking again.")
         }
     }
 
@@ -96,11 +117,12 @@ struct SettingsView: View {
             }
             Spacer(minLength: 8)
             Button {
-                vm.logout()
+                confirmSignOut = true
             } label: {
                 Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
             }
             .buttonStyle(NFSecondaryButtonStyle(tint: NoteFlowColors.dangerRed, height: 36, fullWidth: false))
+            .accessibilityIdentifier("signOutButton")
         }
         .padding(14)
         .nfCard()
@@ -192,11 +214,12 @@ struct SettingsView: View {
                 .buttonStyle(NFSecondaryButtonStyle())
                 if vm.hasPinCode {
                     Button {
-                        Task { await vm.removePinCode() }
+                        confirmRemovePin = true
                     } label: {
                         Label("Remove PIN", systemImage: "trash")
                     }
                     .buttonStyle(NFSecondaryButtonStyle(tint: NoteFlowColors.dangerRed))
+                    .accessibilityIdentifier("removePinButton")
                 }
             }
             Divider().overlay(NoteFlowColors.borderSubtle)

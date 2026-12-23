@@ -1,6 +1,144 @@
 import SwiftUI
 import UIKit
 
+extension UIFont {
+    /// Resolves the bundled Outfit variable font at the requested weight (falls back to system font in previews/tests).
+    static func noteflow(_ size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
+        let descriptor = UIFontDescriptor(fontAttributes: [
+            .family: "Outfit",
+            .traits: [UIFontDescriptor.TraitKey.weight: weight],
+        ])
+        let font = UIFont(descriptor: descriptor, size: size)
+        if font.familyName.localizedCaseInsensitiveContains("Outfit") {
+            return font
+        }
+        return UIFont(name: "Outfit-Regular", size: size) ?? UIFont.systemFont(ofSize: size, weight: weight)
+    }
+}
+
+/// Centralized keyboard dismissal + non-interfering tap-outside-inputs recognizer.
+@MainActor
+enum NFKeyboard {
+    private static let keepZones = NSHashTable<UIView>.weakObjects()
+    private static var installedWindows = NSHashTable<UIWindow>.weakObjects()
+    private static var coordinators: [ObjectIdentifier: DismissCoordinator] = [:]
+
+    static func dismiss() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    fileprivate static func registerKeepZone(_ view: UIView) {
+        keepZones.add(view)
+    }
+
+    fileprivate static func unregisterKeepZone(_ view: UIView) {
+        keepZones.remove(view)
+    }
+
+    fileprivate static func installIfNeeded(on window: UIWindow) {
+        guard !installedWindows.contains(window) else { return }
+        installedWindows.add(window)
+        let coordinator = DismissCoordinator()
+        let tap = UITapGestureRecognizer(target: coordinator, action: #selector(DismissCoordinator.handleTap))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = coordinator
+        window.addGestureRecognizer(tap)
+        coordinators[ObjectIdentifier(window)] = coordinator
+    }
+
+    fileprivate static func shouldIgnoreTouch(_ touch: UITouch) -> Bool {
+        var current = touch.view
+        while let v = current {
+            if v is UITextInput || v is UISearchBar {
+                return true
+            }
+            current = v.superview
+        }
+        for zone in keepZones.allObjects {
+            guard zone.window === touch.window, !zone.isHidden, zone.alpha > 0.01 else { continue }
+            let pt = touch.location(in: zone)
+            if zone.bounds.contains(pt) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private final class DismissCoordinator: NSObject, UIGestureRecognizerDelegate {
+        @objc func handleTap() {
+            NFKeyboard.dismiss()
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            !NFKeyboard.shouldIgnoreTouch(touch)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
+    }
+}
+
+private final class NFKeepZoneUIView: UIView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            NFKeyboard.registerKeepZone(self)
+        } else {
+            NFKeyboard.unregisterKeepZone(self)
+        }
+    }
+}
+
+private struct NFKeepKeyboardZoneView: UIViewRepresentable {
+    func makeUIView(context: Context) -> NFKeepZoneUIView {
+        let v = NFKeepZoneUIView()
+        v.isUserInteractionEnabled = false
+        v.backgroundColor = .clear
+        return v
+    }
+
+    func updateUIView(_ uiView: NFKeepZoneUIView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: NFKeepZoneUIView, coordinator: ()) {
+        NFKeyboard.unregisterKeepZone(uiView)
+    }
+}
+
+private final class NFKeyboardInstallerUIView: UIView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let window {
+            NFKeyboard.installIfNeeded(on: window)
+        }
+    }
+}
+
+private struct NFKeyboardInstallerView: UIViewRepresentable {
+    func makeUIView(context: Context) -> NFKeyboardInstallerUIView {
+        let v = NFKeyboardInstallerUIView()
+        v.isUserInteractionEnabled = false
+        v.backgroundColor = .clear
+        return v
+    }
+
+    func updateUIView(_ uiView: NFKeyboardInstallerUIView, context: Context) {}
+}
+
+extension View {
+    /// Protects an input or toolbar zone from triggering tap-outside keyboard dismissal.
+    func nfKeepKeyboardZone() -> some View {
+        background(NFKeepKeyboardZoneView().allowsHitTesting(false))
+    }
+
+    /// Ensures taps on non-input areas within the window dismiss the keyboard cleanly.
+    func nfDismissKeyboardOnTap() -> some View {
+        background(NFKeyboardInstallerView().allowsHitTesting(false))
+    }
+}
+
 /// Shared corner radius scale (matches web `--r-*` tokens and Android radii).
 enum NFRadius {
     static let xs: CGFloat = 4
@@ -205,6 +343,7 @@ struct NFTextField: View {
         .overlay(shape.strokeBorder(focused ? accent : Color(.separator), lineWidth: focused ? 1.5 : 1))
         .contentShape(shape)
         .onTapGesture { focus() }
+        .nfKeepKeyboardZone()
         .animation(.easeOut(duration: 0.15), value: focused)
     }
 

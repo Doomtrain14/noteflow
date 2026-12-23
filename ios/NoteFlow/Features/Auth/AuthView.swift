@@ -62,8 +62,9 @@ struct AuthView: View {
                 .animation(.spring(response: 0.34, dampingFraction: 0.86), value: selectedMode)
                 .animation(.spring(response: 0.34, dampingFraction: 0.86), value: serverCheck)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .scrollDismissesKeyboard(.immediately)
         }
+        .nfDismissKeyboardOnTap()
         .onAppear {
             selectedMode = vm.serverMode
             serverDraft = vm.customServerURL

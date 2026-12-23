@@ -15,6 +15,8 @@ struct NotesListView: View {
     @State private var scrollActivity = NFScrollActivity()
     @State private var revealSearch = ""
     @State private var deletingIds: Set<String> = []
+    @State private var pendingPermanentDelete: Note?
+    @State private var confirmEmptyTrash = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.nfAccent) private var accent
@@ -22,9 +24,9 @@ struct NotesListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var heading: String {
+        if vm.quickFilter == .trash { return "Trash" }
         if let section = vm.sections.first(where: { $0.id == vm.activeSectionId }) { return section.name }
         if let tag = vm.activeTag { return "#\(tag)" }
-        if vm.quickFilter == .trash { return "Trash" }
         return "Notes"
     }
 
@@ -73,6 +75,12 @@ struct NotesListView: View {
                 contentScrolled = false
             }
         }
+        .onChange(of: vm.quickFilter) { _, newFilter in
+            NFKeyboard.dismiss()
+            if newFilter == .trash {
+                Task { await vm.syncNow() }
+            }
+        }
         .task(id: vm.searchQuery) {
             // Search results replay the reveal once typing pauses, not on every keystroke.
             let query = vm.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -84,7 +92,37 @@ struct NotesListView: View {
             guard !Task.isCancelled else { return }
             revealSearch = query
         }
+        .nfDismissKeyboardOnTap()
         .background(NoteFlowColors.bgCanvas.ignoresSafeArea())
+        .alert(
+            "Delete note forever?",
+            isPresented: Binding(
+                get: { pendingPermanentDelete != nil },
+                set: { if !$0 { pendingPermanentDelete = nil } }
+            ),
+            presenting: pendingPermanentDelete
+        ) { target in
+            Button("Cancel", role: .cancel) { pendingPermanentDelete = nil }
+            Button("Delete forever", role: .destructive) {
+                let id = target.id
+                pendingPermanentDelete = nil
+                exitThen(id) { vm.permanentlyDeleteNote(id) }
+            }
+        } message: { target in
+            Text("\"\(NoteOrganizer.displayTitle(target))\" will be permanently deleted. This can't be undone.")
+        }
+        .alert("Empty Trash?", isPresented: $confirmEmptyTrash) {
+            Button("Cancel", role: .cancel) {}
+            Button("Empty Trash", role: .destructive) {
+                NoteFlowHaptics.tap()
+                withAnimation(NFMotion.snappy) { vm.emptyTrash() }
+            }
+        } message: {
+            let n = vm.trashedNotes.count
+            Text(n == 1
+                 ? "Permanently delete 1 note in Trash? This can't be undone."
+                 : "Permanently delete all \(n) notes in Trash? This can't be undone.")
+        }
     }
 
     /// Changes whenever the cards should replay the bubble reveal (tab switch, layout, grouping,
@@ -277,26 +315,56 @@ struct NotesListView: View {
             HStack(spacing: 8) {
                 if hasScopedFilter {
                     NFFilterChip(text: "Clear filter", systemImage: "xmark") {
+                        NFKeyboard.dismiss()
                         NoteFlowHaptics.tick()
                         withAnimation(springAnimation) {
                             vm.activeSectionId = nil
                             vm.activeTag = nil
                         }
                     }
+                    .accessibilityIdentifier("clearFilter")
                 }
                 ForEach(QuickFilter.allCases) { filter in
                     let trashCount = vm.trashedNotes.count
                     let label = (filter == .trash && trashCount > 0) ? "Trash (\(trashCount))" : filter.rawValue
                     NFFilterChip(text: label, systemImage: filterIcon(filter), active: vm.quickFilter == filter) {
+                        NFKeyboard.dismiss()
                         NoteFlowHaptics.tick()
                         withAnimation(springAnimation) { vm.quickFilter = filter }
                     }
+                    .accessibilityIdentifier("filter-\(filter.rawValue)")
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 1)
         }
         .padding(.horizontal, -16)
+        .accessibilityIdentifier("filterRow")
+    }
+
+    private var trashBanner: some View {
+        let n = vm.trashedNotes.count
+        return HStack(spacing: 10) {
+            Image(systemName: "trash")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(NoteFlowColors.muted)
+            Text("\(n) \(n == 1 ? "note" : "notes") in Trash")
+                .font(.noteflow(13, weight: .medium))
+                .foregroundStyle(NoteFlowColors.muted)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Button {
+                NoteFlowHaptics.tick()
+                confirmEmptyTrash = true
+            } label: {
+                Text("Empty Trash")
+            }
+            .buttonStyle(NFSecondaryButtonStyle(tint: NoteFlowColors.dangerRed, height: 32, fullWidth: false))
+            .accessibilityIdentifier("emptyTrashButton")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .nfCard()
     }
 
     // MARK: Content
@@ -313,7 +381,7 @@ struct NotesListView: View {
             selectedId: isTablet ? vm.activeNoteId : nil,
             resolveURL: vm.api.resolveFileURL,
             onRestore: { id in exitThen(id) { vm.restoreNote(id) } },
-            onDelete: { id in exitThen(id) { vm.permanentlyDeleteNote(id) } },
+            onDelete: { id in pendingPermanentDelete = vm.notes.first(where: { $0.id == id }) },
             revealKey: key,
             revealPositions: positions,
             isFastScrolling: { activity.isFast(revealKey: key) },
@@ -352,6 +420,10 @@ struct NotesListView: View {
         let identity = "\(layout.rawValue)-\(vm.notesGrouping.rawValue)-\(vm.sortOrder.rawValue)"
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: layout == .timeline ? 0 : 14) {
+                if vm.quickFilter == .trash && !vm.trashedNotes.isEmpty {
+                    trashBanner
+                        .padding(.bottom, layout == .timeline ? 12 : 0)
+                }
                 ForEach(groups) { group in
                     NotesGroupSection(
                         group: group,
@@ -382,7 +454,7 @@ struct NotesListView: View {
             .animation(springAnimation, value: collapsedGroups)
             .animation(springAnimation, value: groups.map(\.id))
         }
-        .scrollDismissesKeyboard(.interactively)
+        .scrollDismissesKeyboard(.immediately)
         .refreshable { await refresh() }
         .nfCollapseOnScroll($headerCollapsed, scrolled: $contentScrolled)
         .nfTrackScrolling(scrollActivity)
@@ -401,11 +473,19 @@ struct NotesListView: View {
 
     private var emptyContent: some View {
         ScrollView {
-            emptyState
-                .padding(.horizontal, 24)
-                .padding(.top, 48)
-                .frame(maxWidth: .infinity)
+            VStack(spacing: 16) {
+                if vm.quickFilter == .trash && !vm.trashedNotes.isEmpty {
+                    trashBanner
+                        .padding(.horizontal, 16)
+                        .padding(.top, 6)
+                }
+                emptyState
+                    .padding(.horizontal, 24)
+                    .padding(.top, vm.quickFilter == .trash && !vm.trashedNotes.isEmpty ? 24 : 48)
+                    .frame(maxWidth: .infinity)
+            }
         }
+        .scrollDismissesKeyboard(.immediately)
         .refreshable { await refresh() }
     }
 

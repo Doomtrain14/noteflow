@@ -5,6 +5,7 @@ import SwiftUI
 struct FoldersView: View {
     @ObservedObject var vm: NoteFlowViewModel
     @State private var newName = ""
+    @State private var pendingDeleteSection: NoteSection?
     @Environment(\.nfAccent) private var accent
     @Environment(\.nfRevealEpoch) private var revealEpoch
 
@@ -40,7 +41,7 @@ struct FoldersView: View {
                         title: section.name,
                         subtitle: "\(count) \(count == 1 ? "note" : "notes")",
                         onOpen: { open(sectionId: section.id) },
-                        onDelete: { vm.deleteSection(section.id) }
+                        onDelete: { pendingDeleteSection = section }
                     )
                     .nfBubbleReveal(
                         itemKey: "folder|\(section.id)",
@@ -56,8 +57,26 @@ struct FoldersView: View {
             .frame(maxWidth: .infinity)
             .animation(NFMotion.snappy, value: vm.sections.map(\.id))
         }
-        .scrollDismissesKeyboard(.interactively)
+        .scrollDismissesKeyboard(.immediately)
+        .nfDismissKeyboardOnTap()
         .background(NoteFlowColors.bgCanvas.ignoresSafeArea())
+        .alert(
+            "Delete folder?",
+            isPresented: Binding(
+                get: { pendingDeleteSection != nil },
+                set: { if !$0 { pendingDeleteSection = nil } }
+            ),
+            presenting: pendingDeleteSection
+        ) { section in
+            Button("Cancel", role: .cancel) { pendingDeleteSection = nil }
+            Button("Delete", role: .destructive) {
+                NoteFlowHaptics.tap()
+                vm.deleteSection(section.id)
+                pendingDeleteSection = nil
+            }
+        } message: { section in
+            Text("Delete \"\(section.name)\"? Notes inside will stay in Unfiled.")
+        }
     }
 
     private func create() {
@@ -98,9 +117,11 @@ struct FoldersView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(NFPressStyle(scale: 0.98))
+            .accessibilityIdentifier("openFolder-\(title)")
 
             if let onDelete {
                 NFIconButton(systemImage: "trash", tint: NoteFlowColors.dangerRed, label: "Delete folder \(title)", action: onDelete)
+                    .accessibilityIdentifier("deleteFolder-\(title)")
             }
         }
         .padding(12)

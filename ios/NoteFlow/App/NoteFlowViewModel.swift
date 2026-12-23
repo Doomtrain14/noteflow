@@ -111,8 +111,10 @@ final class NoteFlowViewModel: ObservableObject {
             case .attachments where !n.hasAttachments: return false
             default: break
             }
-            if let secId = activeSectionId, n.sectionId != secId { return false }
-            if let tag = activeTag, !n.tags.contains(tag) { return false }
+            if quickFilter != .trash {
+                if let secId = activeSectionId, n.sectionId != secId { return false }
+                if let tag = activeTag, !n.tags.contains(tag) { return false }
+            }
             if q.isEmpty { return true }
             if n.title.lowercased().contains(q) { return true }
             if n.isLocked && !pinUnlocked { return false }
@@ -617,10 +619,19 @@ final class NoteFlowViewModel: ObservableObject {
     }
 
     func updateNote(_ updated: Note, debounce: Bool = true) {
+        applyUpdate(updated, debounce: debounce, allowClearDeletedAt: false)
+    }
+
+    private func applyUpdate(_ updated: Note, debounce: Bool, allowClearDeletedAt: Bool) {
         guard let idx = notes.firstIndex(where: { $0.id == updated.id }) else { return }
+        let existing = notes[idx]
         var stamped = updated
+        // Preserve deletedAt against stale editor/autosave writes; only restoreNote clears it.
+        if !allowClearDeletedAt, let existingDeleted = existing.deletedAt, !existingDeleted.isEmpty, stamped.deletedAt == nil {
+            stamped.deletedAt = existingDeleted
+        }
         stamped.updatedAt = NFDates.nowString()
-        stamped.syncedAt = notes[idx].syncedAt
+        stamped.syncedAt = existing.syncedAt
         notes[idx] = stamped
         store.saveNotes(notes)
 
@@ -675,16 +686,20 @@ final class NoteFlowViewModel: ObservableObject {
     }
 
     func trashNote(_ id: String) {
+        saveDelays[id]?.cancel()
+        saveDelays[id] = nil
         guard var note = notes.first(where: { $0.id == id }) else { return }
         note.deletedAt = NFDates.nowString()
         if activeNoteId == id { activeNoteId = nil }
-        updateNote(note, debounce: false)
+        applyUpdate(note, debounce: false, allowClearDeletedAt: false)
     }
 
     func restoreNote(_ id: String) {
+        saveDelays[id]?.cancel()
+        saveDelays[id] = nil
         guard var note = notes.first(where: { $0.id == id }) else { return }
         note.deletedAt = nil
-        updateNote(note, debounce: false)
+        applyUpdate(note, debounce: false, allowClearDeletedAt: true)
     }
 
     func permanentlyDeleteNote(_ id: String) {
@@ -710,6 +725,39 @@ final class NoteFlowViewModel: ObservableObject {
                 guard !(error is APIError) else { return }
                 let op = QueuedOp(id: UUID().uuidString, type: "delete", collection: "notes", recordId: id, payloadJson: "{}", baseUpdatedAt: nil, queuedAt: NFDates.nowString())
                 self.handleWriteFailure(error, queue: op)
+            }
+        }
+    }
+
+    func emptyTrash() {
+        let targets = trashedNotes
+        guard !targets.isEmpty else { return }
+        let targetIds = Set(targets.map(\.id))
+        notes.removeAll { targetIds.contains($0.id) }
+        if let active = activeNoteId, targetIds.contains(active) { activeNoteId = nil }
+        for id in targetIds {
+            saveDelays[id]?.cancel()
+            saveDelays[id] = nil
+            dirtyNoteIds.remove(id)
+        }
+        store.saveNotes(notes)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            for target in targets {
+                for b in target.blocks {
+                    if let sp = b.storagePath, !sp.isEmpty {
+                        if b.type == "photo" { try? await self.api.deleteRecord(collection: "note_photos", recordId: sp) }
+                        if b.type == "file" { try? await self.api.deleteRecord(collection: "note_attachments", recordId: sp) }
+                    }
+                }
+                do {
+                    try await self.api.deleteRecord(collection: "notes", recordId: target.id)
+                    self.markRequestSucceeded()
+                } catch {
+                    guard !(error is APIError) else { continue }
+                    let op = QueuedOp(id: UUID().uuidString, type: "delete", collection: "notes", recordId: target.id, payloadJson: "{}", baseUpdatedAt: nil, queuedAt: NFDates.nowString())
+                    self.handleWriteFailure(error, queue: op)
+                }
             }
         }
     }
@@ -759,36 +807,70 @@ final class NoteFlowViewModel: ObservableObject {
 
     // MARK: Files
 
-    func uploadPhoto(to noteId: String, filename: String, mimeType: String, data: Data) async {
-        guard let user else { return }
+    @discardableResult
+    func uploadPhoto(
+        to noteId: String,
+        filename: String,
+        mimeType: String,
+        data: Data,
+        activeBlockId: String? = nil,
+        cursorOffset: Int = 0
+    ) async -> String? {
+        guard let user else { return nil }
         isSyncing = true
         defer { isSyncing = false }
         do {
             let (url, storagePath) = try await api.uploadPhoto(userId: user.id, filename: filename, mimeType: mimeType, data: data)
             if var note = notes.first(where: { $0.id == noteId }) {
-                note.blocks.append(NoteBlock(type: "photo", url: url, storagePath: storagePath, caption: ""))
+                let photo = NoteBlock(type: "photo", url: url, storagePath: storagePath, caption: "")
+                let inserted = EditorBlocks.insertBlockAtCursor(
+                    blocks: note.blocks,
+                    activeBlockId: activeBlockId,
+                    cursorOffset: cursorOffset,
+                    newBlock: photo
+                )
+                note.blocks = inserted.blocks
                 updateNote(note, debounce: false)
                 bannerMessage = "Photo added"
+                return inserted.focusBlockId
             }
         } catch {
             if !NetworkFailure.isCancellation(error) { errorMessage = friendlyMessage(for: error) }
         }
+        return nil
     }
 
-    func uploadAttachment(to noteId: String, filename: String, mimeType: String, data: Data) async {
-        guard let user else { return }
+    @discardableResult
+    func uploadAttachment(
+        to noteId: String,
+        filename: String,
+        mimeType: String,
+        data: Data,
+        activeBlockId: String? = nil,
+        cursorOffset: Int = 0
+    ) async -> String? {
+        guard let user else { return nil }
         isSyncing = true
         defer { isSyncing = false }
         do {
             let (url, storagePath, size) = try await api.uploadAttachment(userId: user.id, filename: filename, mimeType: mimeType, data: data)
             if var note = notes.first(where: { $0.id == noteId }) {
-                note.blocks.append(NoteBlock(type: "file", url: url, storagePath: storagePath, filename: filename, mimeType: mimeType, size: size))
+                let file = NoteBlock(type: "file", url: url, storagePath: storagePath, filename: filename, mimeType: mimeType, size: size)
+                let inserted = EditorBlocks.insertBlockAtCursor(
+                    blocks: note.blocks,
+                    activeBlockId: activeBlockId,
+                    cursorOffset: cursorOffset,
+                    newBlock: file
+                )
+                note.blocks = inserted.blocks
                 updateNote(note, debounce: false)
                 bannerMessage = "Attachment added"
+                return inserted.focusBlockId
             }
         } catch {
             if !NetworkFailure.isCancellation(error) { errorMessage = friendlyMessage(for: error) }
         }
+        return nil
     }
 
     // MARK: Vault

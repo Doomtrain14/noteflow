@@ -415,4 +415,327 @@ final class NoteFlowTests: XCTestCase {
         XCTAssertEqual(NFMotion.tabSlideOffset(from: .tags, to: .folders), -24)
         XCTAssertEqual(NFMotion.tabSlideOffset(from: .locked, to: .locked), 0)
     }
+
+    // MARK: EditorBlocks
+
+    private func makeSeqTextBlock() -> (String) -> NoteBlock {
+        var n = 0
+        return { content in
+            n += 1
+            return NoteBlock(id: "new-text-\(n)", type: "text", content: content)
+        }
+    }
+
+    func testInsertBlockAtCursorEmptyTextBlock() {
+        let makeText = makeSeqTextBlock()
+        let checklist = NoteBlock(id: "chk-1", type: "checklist", items: [ChecklistItem(id: "i1", text: "", checked: false)])
+        let res = EditorBlocks.insertBlockAtCursor(
+            blocks: [NoteBlock(id: "t1", type: "text", content: "")],
+            activeBlockId: "t1",
+            cursorOffset: 0,
+            newBlock: checklist,
+            makeTextBlock: makeText
+        )
+        XCTAssertEqual(res.blocks.map(\.id), ["chk-1", "new-text-1"])
+        XCTAssertEqual(res.blocks[1].type, "text")
+        XCTAssertEqual(res.blocks[1].content, "")
+        XCTAssertEqual(res.focusBlockId, "chk-1")
+
+        // When followed by an existing text block, reuse it without duplicating.
+        let photo = NoteBlock(id: "p1", type: "photo", url: "/a.jpg")
+        let res2 = EditorBlocks.insertBlockAtCursor(
+            blocks: [NoteBlock(id: "t1", type: "text", content: ""), NoteBlock(id: "t2", type: "text", content: "below")],
+            activeBlockId: "t1",
+            cursorOffset: 0,
+            newBlock: photo,
+            makeTextBlock: makeText
+        )
+        XCTAssertEqual(res2.blocks.map(\.id), ["p1", "t2"])
+        XCTAssertEqual(res2.focusBlockId, "t2")
+    }
+
+    func testInsertBlockAtCursorStartMiddleEnd() {
+        let makeText = makeSeqTextBlock()
+        let bullet = NoteBlock(id: "bul-1", type: "bullet", bulletItems: [BulletItem(id: "b1", text: "")])
+
+        // Start of text block -> insert before.
+        let startRes = EditorBlocks.insertBlockAtCursor(
+            blocks: [NoteBlock(id: "t1", type: "text", content: "Hello world")],
+            activeBlockId: "t1",
+            cursorOffset: 0,
+            newBlock: bullet,
+            makeTextBlock: makeText
+        )
+        XCTAssertEqual(startRes.blocks.map(\.id), ["bul-1", "t1"])
+        XCTAssertEqual(startRes.blocks[1].content, "Hello world")
+        XCTAssertEqual(startRes.focusBlockId, "bul-1")
+
+        // Middle of text block -> split text around newBlock and trim one newline on each side.
+        let midText = "First paragraph\n\nSecond paragraph"
+        let splitOffset = ("First paragraph\n" as NSString).length
+        let code = NoteBlock(id: "code-1", type: "code", code: "", language: "swift")
+        let midRes = EditorBlocks.insertBlockAtCursor(
+            blocks: [NoteBlock(id: "t1", type: "text", content: midText)],
+            activeBlockId: "t1",
+            cursorOffset: splitOffset,
+            newBlock: code,
+            makeTextBlock: makeText
+        )
+        XCTAssertEqual(midRes.blocks.map(\.id), ["t1", "code-1", "new-text-1"])
+        XCTAssertEqual(midRes.blocks[0].content, "First paragraph")
+        XCTAssertEqual(midRes.blocks[2].content, "Second paragraph")
+        XCTAssertEqual(midRes.focusBlockId, "code-1")
+
+        // End of text block -> keep text, insert block after, append trailing text.
+        let photo = NoteBlock(id: "photo-1", type: "photo", url: "/p.png")
+        let endRes = EditorBlocks.insertBlockAtCursor(
+            blocks: [NoteBlock(id: "t1", type: "text", content: "Caption above")],
+            activeBlockId: "t1",
+            cursorOffset: 999,
+            newBlock: photo,
+            makeTextBlock: makeText
+        )
+        XCTAssertEqual(endRes.blocks.map(\.id), ["t1", "photo-1", "new-text-2"])
+        XCTAssertEqual(endRes.blocks[0].content, "Caption above")
+        XCTAssertEqual(endRes.focusBlockId, "new-text-2")
+    }
+
+    func testInsertBlockAfterNonTextAndWithNoFocus() {
+        let makeText = makeSeqTextBlock()
+        let code = NoteBlock(id: "c1", type: "code", code: "x", language: "swift")
+        let bullet = NoteBlock(id: "b1", type: "bullet", bulletItems: [BulletItem(id: "bi1", text: "")])
+
+        // Non-text block at end -> inserts after + trailing empty text.
+        let afterEnd = EditorBlocks.insertBlockAtCursor(
+            blocks: [code],
+            activeBlockId: "c1",
+            cursorOffset: 0,
+            newBlock: bullet,
+            makeTextBlock: makeText
+        )
+        XCTAssertEqual(afterEnd.blocks.map(\.id), ["c1", "b1", "new-text-1"])
+        XCTAssertEqual(afterEnd.focusBlockId, "b1")
+
+        // Non-text block followed by another block -> inserts directly after without extra text.
+        let photo = NoteBlock(id: "p1", type: "photo", url: "/1.png")
+        let afterMid = EditorBlocks.insertBlockAtCursor(
+            blocks: [code, photo],
+            activeBlockId: "c1",
+            cursorOffset: 0,
+            newBlock: bullet,
+            makeTextBlock: makeText
+        )
+        XCTAssertEqual(afterMid.blocks.map(\.id), ["c1", "b1", "p1"])
+
+        // No focus with empty trailing text block -> replaces empty text with [newBlock, emptyText].
+        let file = NoteBlock(id: "f1", type: "file", url: "/a.pdf", filename: "a.pdf", size: 1024)
+        let noFocus = EditorBlocks.insertBlockAtCursor(
+            blocks: [NoteBlock(id: "t1", type: "text", content: "Intro"), NoteBlock(id: "t2", type: "text", content: "  ")],
+            activeBlockId: nil,
+            cursorOffset: 0,
+            newBlock: file,
+            makeTextBlock: makeText
+        )
+        XCTAssertEqual(noFocus.blocks.map(\.id), ["t1", "f1", "new-text-2"])
+        XCTAssertEqual(noFocus.focusBlockId, "new-text-2")
+    }
+
+    func testEnsureTextBetween() {
+        let makeText = makeSeqTextBlock()
+        let p1 = NoteBlock(id: "p1", type: "photo", url: "/1.png")
+        let p2 = NoteBlock(id: "p2", type: "photo", url: "/2.png")
+
+        // Insert before first block (afterIndex == -1).
+        let beforeFirst = EditorBlocks.ensureTextBetween(blocks: [p1, p2], afterIndex: -1, makeTextBlock: makeText)
+        XCTAssertEqual(beforeFirst.blocks.map(\.id), ["new-text-1", "p1", "p2"])
+        XCTAssertEqual(beforeFirst.textBlockId, "new-text-1")
+
+        // Idempotent when a text block is already at index 0.
+        let beforeFirstAgain = EditorBlocks.ensureTextBetween(blocks: beforeFirst.blocks, afterIndex: -1, makeTextBlock: makeText)
+        XCTAssertEqual(beforeFirstAgain.blocks, beforeFirst.blocks)
+        XCTAssertEqual(beforeFirstAgain.textBlockId, "new-text-1")
+
+        // Insert between two adjacent photos.
+        let between = EditorBlocks.ensureTextBetween(blocks: [p1, p2], afterIndex: 0, makeTextBlock: makeText)
+        XCTAssertEqual(between.blocks.map(\.id), ["p1", "new-text-2", "p2"])
+        XCTAssertEqual(between.textBlockId, "new-text-2")
+
+        // Idempotent when text already exists between them.
+        let betweenAgain = EditorBlocks.ensureTextBetween(blocks: between.blocks, afterIndex: 0, makeTextBlock: makeText)
+        XCTAssertEqual(betweenAgain.blocks, between.blocks)
+        XCTAssertEqual(betweenAgain.textBlockId, "new-text-2")
+    }
+
+    func testApplyMarkdownAtCursor() {
+        let makeText = makeSeqTextBlock()
+        let block = NoteBlock(id: "t1", type: "text", content: "Hello world")
+
+        // Wrap selected word with bold.
+        let wrapped = EditorBlocks.applyMarkdownAtCursor(
+            blocks: [block],
+            activeBlockId: "t1",
+            selectionStart: 6,
+            selectionEnd: 11,
+            prefix: "**",
+            suffix: "**",
+            makeTextBlock: makeText
+        )
+        XCTAssertEqual(wrapped.blocks[0].content, "Hello **world**")
+        XCTAssertEqual(wrapped.targetBlockId, "t1")
+        XCTAssertEqual(wrapped.newCursorOffset, 15)
+
+        // Empty selection places cursor inside delimiters.
+        let atCursor = EditorBlocks.applyMarkdownAtCursor(
+            blocks: [NoteBlock(id: "t1", type: "text", content: "Hi ")],
+            activeBlockId: "t1",
+            selectionStart: 3,
+            selectionEnd: 3,
+            prefix: "_",
+            suffix: "_",
+            makeTextBlock: makeText
+        )
+        XCTAssertEqual(atCursor.blocks[0].content, "Hi __")
+        XCTAssertEqual(atCursor.newCursorOffset, 4)
+
+        // Line prefix mid-line auto-prepends newline; at start of empty block does not.
+        let headingMid = EditorBlocks.applyMarkdownAtCursor(
+            blocks: [NoteBlock(id: "t1", type: "text", content: "Intro")],
+            activeBlockId: "t1",
+            selectionStart: 5,
+            selectionEnd: 5,
+            prefix: "## ",
+            makeTextBlock: makeText
+        )
+        XCTAssertEqual(headingMid.blocks[0].content, "Intro\n## ")
+        XCTAssertEqual(headingMid.newCursorOffset, 9)
+
+        let quoteEmpty = EditorBlocks.applyMarkdownAtCursor(
+            blocks: [NoteBlock(id: "t1", type: "text", content: "")],
+            activeBlockId: "t1",
+            selectionStart: 0,
+            selectionEnd: 0,
+            prefix: "> ",
+            makeTextBlock: makeText
+        )
+        XCTAssertEqual(quoteEmpty.blocks[0].content, "> ")
+        XCTAssertEqual(quoteEmpty.newCursorOffset, 2)
+    }
+
+    func testExitListBlockAndRemovalConfirmationRules() {
+        let makeText = makeSeqTextBlock()
+        let checklist = NoteBlock(id: "chk", type: "checklist", items: [
+            ChecklistItem(id: "i1", text: "Buy milk", checked: false),
+            ChecklistItem(id: "i2", text: "   ", checked: false),
+        ])
+        let exited = EditorBlocks.exitListBlock(blocks: [checklist], blockId: "chk", emptyItemId: "i2", makeTextBlock: makeText)
+        XCTAssertEqual(exited?.blocks.map(\.id), ["chk", "new-text-1"])
+        XCTAssertEqual(exited?.blocks[0].items?.map(\.id), ["i1"])
+        XCTAssertEqual(exited?.focusBlockId, "new-text-1")
+
+        let emptyBullet = NoteBlock(id: "bul", type: "bullet", bulletItems: [BulletItem(id: "b1", text: "")])
+        let exitedSingle = EditorBlocks.exitListBlock(blocks: [emptyBullet], blockId: "bul", emptyItemId: "b1", makeTextBlock: makeText)
+        XCTAssertEqual(exitedSingle?.blocks.map(\.id), ["new-text-2"])
+        XCTAssertEqual(exitedSingle?.focusBlockId, "new-text-2")
+
+        XCTAssertTrue(EditorBlocks.blockNeedsRemovalConfirmation(NoteBlock(id: "p", type: "photo", url: "/x.jpg")))
+        XCTAssertTrue(EditorBlocks.blockNeedsRemovalConfirmation(NoteBlock(id: "f", type: "file", filename: "spec.pdf")))
+        XCTAssertTrue(EditorBlocks.blockNeedsRemovalConfirmation(checklist))
+        XCTAssertFalse(EditorBlocks.blockNeedsRemovalConfirmation(emptyBullet))
+        XCTAssertFalse(EditorBlocks.blockNeedsRemovalConfirmation(NoteBlock(id: "c", type: "code", code: "   \n")))
+        XCTAssertTrue(EditorBlocks.blockNeedsRemovalConfirmation(NoteBlock(id: "c2", type: "code", code: "let a = 1")))
+    }
+
+    // MARK: Trash filtering & stale-update protection
+
+    @MainActor
+    func testTrashMovesNoteImmediatelyAndIgnoresFolderAndTagScopes() {
+        let vm = NoteFlowViewModel()
+        vm.api.setBaseURL("http://127.0.0.1:1")
+        defer { vm.logout() }
+
+        let workNote = makeNote("w1", title: "Work Plan", section: "sec-work", tags: ["work"], updated: "2026-12-23T10:00:00Z")
+        let homeNote = makeNote("h1", title: "Grocery List", section: "sec-home", tags: ["errands"], updated: "2026-12-23T09:00:00Z")
+        vm.notes = [workNote, homeNote]
+        vm.activeSectionId = "sec-work"
+        vm.activeTag = "work"
+
+        // Trash the home note while scoped to Work/#work.
+        vm.trashNote("h1")
+
+        XCTAssertEqual(vm.activeNotes.map(\.id), ["w1"])
+        XCTAssertEqual(vm.trashedNotes.map(\.id), ["h1"])
+
+        vm.quickFilter = .trash
+        XCTAssertEqual(vm.filteredNotes.map(\.id), ["h1"])
+
+        // Search still filters inside Trash.
+        vm.searchQuery = "grocery"
+        XCTAssertEqual(vm.filteredNotes.map(\.id), ["h1"])
+        vm.searchQuery = "nonexistent"
+        XCTAssertTrue(vm.filteredNotes.isEmpty)
+    }
+
+    @MainActor
+    func testStaleUpdateAfterTrashPreservesDeletedAtUntilRestore() {
+        let vm = NoteFlowViewModel()
+        vm.api.setBaseURL("http://127.0.0.1:1")
+        defer { vm.logout() }
+
+        let original = makeNote("n-stale", title: "Draft", updated: "2026-12-23T10:00:00Z")
+        vm.notes = [original]
+
+        vm.trashNote("n-stale")
+        let deletedStamp = vm.notes.first(where: { $0.id == "n-stale" })?.deletedAt
+        XCTAssertNotNil(deletedStamp)
+
+        // Simulate a stale autosave with deletedAt == nil arriving after trashNote.
+        var stale = original
+        stale.title = "Draft edited late"
+        stale.deletedAt = nil
+        vm.updateNote(stale, debounce: false)
+
+        let afterStale = vm.notes.first(where: { $0.id == "n-stale" })
+        XCTAssertEqual(afterStale?.deletedAt, deletedStamp)
+        XCTAssertEqual(vm.trashedNotes.map(\.id), ["n-stale"])
+        XCTAssertTrue(vm.activeNotes.isEmpty)
+
+        // Only restoreNote clears deletedAt.
+        vm.restoreNote("n-stale")
+        XCTAssertNil(vm.notes.first(where: { $0.id == "n-stale" })?.deletedAt)
+        XCTAssertEqual(vm.activeNotes.map(\.id), ["n-stale"])
+        XCTAssertTrue(vm.trashedNotes.isEmpty)
+    }
+
+    @MainActor
+    func testEmptyTrashRemovesOnlyTrashedNotes() {
+        let vm = NoteFlowViewModel()
+        vm.api.setBaseURL("http://127.0.0.1:1")
+        defer { vm.logout() }
+
+        vm.notes = [
+            makeNote("keep", title: "Keep", updated: "2026-12-23T10:00:00Z"),
+            makeNote("del1", title: "Old 1", updated: "2026-12-23T09:00:00Z"),
+            makeNote("del2", title: "Old 2", updated: "2026-12-23T08:00:00Z"),
+        ]
+        vm.trashNote("del1")
+        vm.trashNote("del2")
+        XCTAssertEqual(vm.trashedNotes.count, 2)
+
+        vm.emptyTrash()
+        XCTAssertTrue(vm.trashedNotes.isEmpty)
+        XCTAssertEqual(vm.activeNotes.map(\.id), ["keep"])
+    }
+
+    func testNoteToCreateJSONIncludesDeletedAtOnlyWhenPresent() throws {
+        let client = PocketBaseClient(baseURL: "http://127.0.0.1:8090", token: nil)
+        var note = makeNote("c1", title: "Quick", updated: "2026-12-23T10:00:00Z")
+        let activeJSON = client.noteToCreateJSON(note)
+        let activeDict = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(activeJSON.utf8)) as? [String: Any])
+        XCTAssertNil(activeDict["deleted_at"])
+
+        note.deletedAt = "2026-12-23T10:05:00.000Z"
+        let trashedJSON = client.noteToCreateJSON(note)
+        let trashedDict = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(trashedJSON.utf8)) as? [String: Any])
+        XCTAssertEqual(trashedDict["deleted_at"] as? String, "2026-12-23T10:05:00.000Z")
+    }
 }

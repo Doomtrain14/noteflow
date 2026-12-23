@@ -269,6 +269,7 @@ struct NoteCard: View {
 
     @ViewBuilder
     private func trashActions(compact: Bool) -> some View {
+        let titleKey = NoteOrganizer.displayTitle(note)
         if compact {
             HStack(spacing: 6) {
                 Button {
@@ -278,6 +279,7 @@ struct NoteCard: View {
                 }
                 .buttonStyle(NFSecondaryButtonStyle(height: 32))
                 .accessibilityLabel("Restore")
+                .accessibilityIdentifier("restore-\(titleKey)")
                 Button {
                     context.onDelete(note.id)
                 } label: {
@@ -285,6 +287,7 @@ struct NoteCard: View {
                 }
                 .buttonStyle(NFSecondaryButtonStyle(tint: NoteFlowColors.dangerRed, height: 32))
                 .accessibilityLabel("Delete forever")
+                .accessibilityIdentifier("deleteForever-\(titleKey)")
             }
         } else {
             HStack(spacing: 8) {
@@ -294,12 +297,15 @@ struct NoteCard: View {
                     Label("Restore", systemImage: "arrow.uturn.backward")
                 }
                 .buttonStyle(NFSecondaryButtonStyle(height: 36))
+                .accessibilityIdentifier("restore-\(titleKey)")
                 Button {
                     context.onDelete(note.id)
                 } label: {
                     Label("Delete", systemImage: "trash")
                 }
                 .buttonStyle(NFSecondaryButtonStyle(tint: NoteFlowColors.dangerRed, height: 36))
+                .accessibilityLabel("Delete forever")
+                .accessibilityIdentifier("deleteForever-\(titleKey)")
             }
         }
     }

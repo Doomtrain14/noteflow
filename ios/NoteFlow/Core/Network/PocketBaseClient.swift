@@ -319,7 +319,7 @@ final class PocketBaseClient {
 
     func noteToCreateJSON(_ note: Note) -> String {
         let blocksObj = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(note.blocks))) ?? []
-        let dict: [String: Any] = [
+        var dict: [String: Any] = [
             "id": note.id,
             "user": note.userId,
             "title": note.title,
@@ -330,6 +330,9 @@ final class PocketBaseClient {
             "locked": note.isLocked,
             "section": (note.sectionId as Any?) ?? NSNull(),
         ]
+        if let deletedAt = note.deletedAt, !deletedAt.isEmpty {
+            dict["deleted_at"] = deletedAt
+        }
         let data = (try? JSONSerialization.data(withJSONObject: dict)) ?? Data("{}".utf8)
         return String(decoding: data, as: UTF8.self)
     }

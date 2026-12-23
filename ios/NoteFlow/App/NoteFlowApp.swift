@@ -34,6 +34,7 @@ struct NoteFlowRootShell: View {
             get: { vm.activeTab },
             set: { tab in
                 if tab != vm.activeTab {
+                    NFKeyboard.dismiss()
                     NoteFlowHaptics.tick()
                     prepareTabChange(from: vm.activeTab, to: tab)
                 }
@@ -87,6 +88,7 @@ struct NoteFlowRootShell: View {
         }
         .environment(\.nfAccent, accent)
         .tint(accent)
+        .nfDismissKeyboardOnTap()
         .animation(.spring(response: 0.32, dampingFraction: 0.85), value: bannerText)
         .animation(.easeInOut(duration: 0.25), value: vm.isAuthenticated)
         .sheet(isPresented: $showPinUnlock) {
@@ -117,6 +119,7 @@ struct NoteFlowRootShell: View {
         .onChange(of: vm.activeSectionId) { _, _ in notesPath = [] }
         .onChange(of: vm.activeTag) { _, _ in notesPath = [] }
         .onChange(of: vm.activeTab) { old, new in
+            NFKeyboard.dismiss()
             // Programmatic switches (opening a folder or tag, new note) animate too.
             if tabTransition.tab != new { prepareTabChange(from: old, to: new) }
         }
