@@ -653,6 +653,7 @@ struct NoteEditorView: View {
                     .overlay(chipShape.strokeBorder(NoteFlowColors.borderStrong, lineWidth: 1))
                 }
                 .buttonStyle(NFPressStyle(scale: 0.95))
+                .accessibilityLabel("Folder: \(folderName)")
 
                 ForEach(current.tags, id: \.self) { tag in
                     Button {
