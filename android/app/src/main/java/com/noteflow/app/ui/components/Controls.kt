@@ -12,6 +12,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -73,7 +75,11 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
@@ -105,6 +111,34 @@ fun isDarkCanvas(): Boolean = MaterialTheme.colorScheme.background.luminance() <
 /** Border strong enough for interactive outlines (the theme `outline` is a faint hairline). */
 @Composable
 fun nfBorderStrong(): Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDarkCanvas()) 0.3f else 0.22f)
+
+/** Clears focus and hides the soft keyboard when tapping a non-interactive area without consuming events. */
+fun Modifier.nfDismissKeyboardOnTapOutside(): Modifier = composed {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    pointerInput(focusManager, keyboardController) {
+        val slop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+            if (down.isConsumed) return@awaitEachGesture
+            val downPos = down.position
+            var moved = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Final)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (change.isConsumed) return@awaitEachGesture
+                if ((change.position - downPos).getDistance() > slop) moved = true
+                if (!change.pressed) {
+                    if (!moved) {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }
+                    break
+                }
+            }
+        }
+    }
+}
 
 /** Tap handling without the Material ripple: a quick spring press-scale (used for swatches). */
 fun Modifier.nfClickable(enabled: Boolean = true, pressedScale: Float = 0.94f, onClick: () -> Unit): Modifier = composed {
@@ -548,7 +582,23 @@ fun NfSearchField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier
-) = NfCompactField(value, onValueChange, placeholder, modifier, leadingIcon = Icons.Rounded.Search, clearable = true, imeAction = ImeAction.Search)
+) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    NfCompactField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = placeholder,
+        modifier = modifier,
+        leadingIcon = Icons.Rounded.Search,
+        clearable = true,
+        imeAction = ImeAction.Search,
+        onImeAction = {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    )
+}
 
 /** 44 dp single-line field with the Material outlined look, for rows that pair a field with a 44 dp button. */
 @OptIn(ExperimentalMaterial3Api::class)

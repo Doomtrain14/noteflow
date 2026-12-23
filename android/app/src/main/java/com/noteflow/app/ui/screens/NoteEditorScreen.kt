@@ -20,6 +20,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,18 +50,25 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +87,7 @@ import java.util.UUID
 
 private val CODE_LANGUAGES = listOf("plaintext", "typescript", "javascript", "python", "swift", "kotlin", "go", "sql", "bash", "json", "html", "css")
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NoteEditorScreen(
     note: Note,
@@ -92,6 +103,12 @@ fun NoteEditorScreen(
     onOpenPhotos: (List<ViewerPhoto>, Int) -> Unit = { _, _ -> }
 ) {
     val scheme = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard: () -> Unit = {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
 
     if (note.isLocked && !state.pinUnlocked) {
         Box(
@@ -126,30 +143,148 @@ fun NoteEditorScreen(
 
     var title by remember(note.id) { mutableStateOf(note.title) }
     var blocks by remember(note.id) {
-        mutableStateOf(note.blocks.ifEmpty { listOf(NoteBlock(id = UUID.randomUUID().toString(), type = "text", content = "")) })
+        mutableStateOf(note.blocks.ifEmpty { listOf(EditorBlocks.newTextBlock()) })
     }
     var tagInput by remember(note.id) { mutableStateOf("") }
     var showColorRow by remember(note.id) { mutableStateOf(false) }
+    var showTrashConfirm by remember(note.id) { mutableStateOf(false) }
+    var pendingRemoveBlock by remember(note.id) { mutableStateOf<NoteBlock?>(null) }
+    var trashing by remember(note.id) { mutableStateOf(false) }
+
+    var activeBlockId by remember(note.id) { mutableStateOf<String?>(null) }
+    var pendingFocusKey by remember(note.id) { mutableStateOf<String?>(null) }
+    val textFieldValues = remember(note.id) { mutableStateMapOf<String, TextFieldValue>() }
+    val focusRequesters = remember(note.id) { mutableMapOf<String, FocusRequester>() }
+    fun requesterFor(key: String): FocusRequester = focusRequesters.getOrPut(key) { FocusRequester() }
+
     // Blocks present when the editor opened appear instantly; later ones expand in.
     val initialBlockIds = remember(note.id) { blocks.map { it.id }.toSet() }
     // Removed blocks stay on screen (at their old position) while they collapse away.
     val exitingBlocks = remember(note.id) { mutableStateListOf<Pair<Int, NoteBlock>>() }
 
-    LaunchedEffect(note.blocks.size) {
-        if (note.blocks.size > blocks.size) blocks = note.blocks
+    LaunchedEffect(note.blocks) {
+        val localIds = blocks.mapTo(HashSet()) { it.id }
+        if (note.blocks.any { it.id !in localIds }) {
+            blocks = note.blocks
+        }
     }
 
     val (tintBg, _) = NoteFlowColors.noteTint(note.color, darkTheme)
     val bgColor = if (note.color == "default") scheme.background else tintBg
     val primary = scheme.primary
     val ink = scheme.onBackground
+    val imeVisible = WindowInsets.isImeVisible
     // The format bar blurs the editor content scrolling underneath it.
     val editorHaze = remember(note.id) { HazeState() }
 
     fun commit(nextTitle: String = title, nextBlocks: List<NoteBlock> = blocks, debounce: Boolean = true) {
+        if (trashing || note.deletedAt != null) return
         title = nextTitle
         blocks = nextBlocks
         vm.updateNote(note.copy(title = nextTitle, blocks = nextBlocks), debounce = debounce)
+    }
+
+    fun syncTextValues(nextBlocks: List<NoteBlock>) {
+        val validIds = nextBlocks.mapTo(HashSet()) { it.id }
+        textFieldValues.keys.retainAll(validIds)
+        nextBlocks.filter { it.type == "text" }.forEach { tb ->
+            val content = tb.content.orEmpty()
+            val cur = textFieldValues[tb.id]
+            if (cur == null || cur.text != content) {
+                textFieldValues[tb.id] = TextFieldValue(content, TextRange(content.length))
+            }
+        }
+    }
+
+    fun textValueFor(block: NoteBlock): TextFieldValue {
+        val content = block.content.orEmpty()
+        val existing = textFieldValues[block.id]
+        return if (existing != null && existing.text == content) {
+            existing
+        } else {
+            TextFieldValue(content, TextRange(content.length)).also { textFieldValues[block.id] = it }
+        }
+    }
+
+    fun currentAnchor(): InsertionAnchor {
+        val bid = activeBlockId?.takeIf { id -> blocks.any { it.id == id } }
+        val offset = bid?.let { id ->
+            val blk = blocks.firstOrNull { it.id == id }
+            if (blk?.type == "text") textFieldValues[id]?.selection?.start else null
+        }
+        return InsertionAnchor(bid, offset)
+    }
+
+    fun removeBlockImmediately(block: NoteBlock) {
+        val index = blocks.indexOfFirst { it.id == block.id }
+        if (index < 0) return
+        val next = blocks.filterNot { it.id == block.id }
+        if (next.isNotEmpty()) exitingBlocks.add(index to block)
+        if (activeBlockId == block.id) activeBlockId = null
+        val normalized = next.ifEmpty { listOf(EditorBlocks.newTextBlock()) }
+        syncTextValues(normalized)
+        commit(nextBlocks = normalized, debounce = false)
+    }
+
+    fun insertTextAt(afterIndex: Int) {
+        val res = EditorBlocks.ensureTextBetween(blocks, afterIndex)
+        syncTextValues(res.blocks)
+        activeBlockId = res.textBlockId
+        pendingFocusKey = res.textBlockId
+        commit(nextBlocks = res.blocks, debounce = false)
+    }
+
+    fun insertElement(newBlock: NoteBlock, focusKeyForNew: String? = null) {
+        val anchor = currentAnchor()
+        val res = EditorBlocks.insertBlockAtCursor(
+            blocks = blocks,
+            activeBlockId = anchor.blockId,
+            cursorOffset = anchor.cursorOffset,
+            newBlock = newBlock
+        )
+        syncTextValues(res.blocks)
+        activeBlockId = res.focusTarget
+        pendingFocusKey = focusKeyForNew ?: res.focusTarget
+        commit(nextBlocks = res.blocks, debounce = false)
+    }
+
+    fun applyMarkdown(prefix: String, suffix: String = "", lineStart: Boolean = false) {
+        val targetId = activeBlockId?.takeIf { id -> blocks.any { it.id == id && it.type == "text" } }
+            ?: blocks.lastOrNull { it.type == "text" }?.id
+        val tfv = targetId?.let { textFieldValues[it] }
+        val content = targetId?.let { id -> blocks.firstOrNull { it.id == id }?.content.orEmpty() }.orEmpty()
+        val selStart = tfv?.selection?.start ?: content.length
+        val selEnd = tfv?.selection?.end ?: selStart
+        val effectivePrefix = if (lineStart && selStart > 0 && content.getOrNull(selStart - 1) != '\n') "\n$prefix" else prefix
+        val res = EditorBlocks.applyMarkdownAtCursor(
+            blocks = blocks,
+            activeBlockId = targetId,
+            selectionStart = selStart,
+            selectionEnd = selEnd,
+            prefix = effectivePrefix,
+            suffix = suffix
+        )
+        val updatedContent = res.blocks.firstOrNull { it.id == res.targetBlockId }?.content.orEmpty()
+        textFieldValues[res.targetBlockId] = TextFieldValue(updatedContent, TextRange(res.newCursorOffset))
+        activeBlockId = res.targetBlockId
+        pendingFocusKey = res.targetBlockId
+        commit(nextBlocks = res.blocks, debounce = false)
+    }
+
+    fun exitListToTextBelow(blockId: String, updatedBlock: NoteBlock?) {
+        val blockIndex = blocks.indexOfFirst { it.id == blockId }
+        if (blockIndex < 0) return
+        val baseBlocks = if (updatedBlock != null) {
+            blocks.mapIndexed { idx, b -> if (idx == blockIndex) updatedBlock else b }
+        } else {
+            blocks.filterNot { it.id == blockId }
+        }
+        val afterIdx = if (updatedBlock != null) blockIndex else blockIndex - 1
+        val res = EditorBlocks.ensureTextBetween(baseBlocks, afterIdx)
+        syncTextValues(res.blocks)
+        activeBlockId = res.textBlockId
+        pendingFocusKey = res.textBlockId
+        commit(nextBlocks = res.blocks, debounce = false)
     }
 
     fun addTag() {
@@ -161,6 +296,7 @@ fun NoteEditorScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .nfDismissKeyboardOnTapOutside()
             .background(scheme.background)
             .imePadding()
     ) {
@@ -173,7 +309,15 @@ fun NoteEditorScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (showBackButton) {
-                        NfIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", onClick = onBack, tint = ink)
+                        NfIconButton(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            onClick = {
+                                dismissKeyboard()
+                                onBack()
+                            },
+                            tint = ink
+                        )
                         Spacer(Modifier.width(2.dp))
                     }
                     AnimatedContent(
@@ -211,14 +355,22 @@ fun NoteEditorScreen(
                             }
                         }
                     )
-                    NfIconButton(icon = Icons.Rounded.Palette, contentDescription = "Tint", active = showColorRow, onClick = { showColorRow = !showColorRow })
+                    NfIconButton(
+                        icon = Icons.Rounded.Palette,
+                        contentDescription = "Tint",
+                        active = showColorRow,
+                        onClick = {
+                            dismissKeyboard()
+                            showColorRow = !showColorRow
+                        }
+                    )
                     NfIconButton(
                         icon = Icons.Rounded.DeleteOutline,
                         contentDescription = "Move to trash",
                         tint = scheme.error,
                         onClick = {
-                            vm.trashNote(note.id)
-                            if (showBackButton) onBack()
+                            dismissKeyboard()
+                            showTrashConfirm = true
                         }
                     )
                 }
@@ -257,9 +409,9 @@ fun NoteEditorScreen(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 16.dp)
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
                     .padding(bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 BasicTextField(
                     value = title,
@@ -281,6 +433,7 @@ fun NoteEditorScreen(
                     FolderPickerChip(
                         sections = state.sections,
                         selectedId = note.sectionId,
+                        onOpen = dismissKeyboard,
                         onSelect = { vm.updateNote(note.copy(sectionId = it), debounce = false) }
                     )
                     note.tags.forEach { tag ->
@@ -330,6 +483,10 @@ fun NoteEditorScreen(
                 }
 
                 Column {
+                    if (blocks.firstOrNull()?.type != "text") {
+                        TapToInsertTextSlot(onClick = { insertTextAt(-1) })
+                    }
+
                     val shown = if (exitingBlocks.isEmpty()) {
                         blocks
                     } else {
@@ -340,6 +497,7 @@ fun NoteEditorScreen(
                         }
                     }
                     shown.forEach { block ->
+                        val liveIndex = blocks.indexOfFirst { it.id == block.id }
                         key(block.id) {
                             val removing = exitingBlocks.any { it.second.id == block.id }
                             AnimatedBlock(
@@ -350,31 +508,70 @@ fun NoteEditorScreen(
                                 EditorBlock(
                                     block = block,
                                     ink = ink,
+                                    isOnlyBlock = blocks.size == 1,
+                                    isLastBlock = liveIndex == blocks.lastIndex,
+                                    textValue = if (block.type == "text") textValueFor(block) else null,
+                                    onTextValueChange = { tfv ->
+                                        textFieldValues[block.id] = tfv
+                                        activeBlockId = block.id
+                                        if (tfv.text != block.content.orEmpty()) {
+                                            commit(nextBlocks = blocks.map { if (it.id == block.id) it.copy(content = tfv.text) else it }, debounce = true)
+                                        }
+                                    },
+                                    requesterFor = ::requesterFor,
+                                    pendingFocusKey = pendingFocusKey,
+                                    onConsumeFocus = { consumed -> if (pendingFocusKey == consumed) pendingFocusKey = null },
+                                    onRequestFocusKey = { key -> pendingFocusKey = key },
+                                    onFocused = { activeBlockId = block.id },
                                     resolveUrl = vm.api::resolveFileUrl,
                                     onChange = { updated, immediate ->
                                         commit(nextBlocks = blocks.map { if (it.id == block.id) updated else it }, debounce = !immediate)
                                     },
+                                    onExitListToText = { updatedBlock ->
+                                        exitListToTextBelow(block.id, updatedBlock)
+                                    },
                                     onRemove = {
-                                        val index = blocks.indexOfFirst { it.id == block.id }
-                                        if (index >= 0) {
-                                            val next = blocks.filterNot { it.id == block.id }
-                                            if (next.isNotEmpty()) exitingBlocks.add(index to block)
-                                            commit(nextBlocks = next.ifEmpty { listOf(NoteBlock(id = UUID.randomUUID().toString(), type = "text", content = "")) }, debounce = false)
+                                        dismissKeyboard()
+                                        if (EditorBlocks.blockNeedsRemoveConfirmation(block)) {
+                                            pendingRemoveBlock = block
+                                        } else {
+                                            removeBlockImmediately(block)
                                         }
                                     },
                                     onOpenPhoto = {
+                                        dismissKeyboard()
                                         val photos = photoViewerItems(blocks, vm.api::resolveFileUrl)
                                         onOpenPhotos(photos, photoViewerStartIndex(photos, block.id))
                                     }
                                 )
                             }
                         }
+                        if (liveIndex >= 0 && block.type != "text" && liveIndex + 1 < blocks.size && blocks[liveIndex + 1].type != "text") {
+                            TapToInsertTextSlot(onClick = { insertTextAt(liveIndex) })
+                        }
+                    }
+
+                    if (blocks.lastOrNull()?.type != "text") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 40.dp)
+                                .clickable { insertTextAt(blocks.lastIndex) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                "Write text…",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = scheme.onSurfaceVariant.copy(alpha = 0.42f)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Floating glass block/format bar (matches web and iOS); slides up and fades in with the editor.
+        // Floating glass block/format bar with a pinned Hide Keyboard action on the trailing edge.
         val formatBarIn = remember(note.id) { Animatable(0f) }
         LaunchedEffect(note.id) {
             delay(80)
@@ -390,42 +587,107 @@ fun NoteEditorScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .noteflowGlass(editorHaze, RoundedCornerShape(22.dp), darkTheme)
-                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(0.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            fun appendToText(snippet: String) {
-                val target = blocks.lastOrNull { it.type == "text" }
-                if (target != null) {
-                    commit(nextBlocks = blocks.map { if (it.id == target.id) it.copy(content = target.content.orEmpty() + snippet) else it }, debounce = false)
-                } else {
-                    commit(nextBlocks = blocks + NoteBlock(id = UUID.randomUUID().toString(), type = "text", content = snippet), debounce = false)
-                }
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                NfIconButton(icon = Icons.Rounded.Title, contentDescription = "Heading", tint = ink, onClick = { applyMarkdown("## ", lineStart = true) })
+                NfIconButton(icon = Icons.Rounded.FormatBold, contentDescription = "Bold", tint = ink, onClick = { applyMarkdown("**", "**") })
+                NfIconButton(icon = Icons.Rounded.FormatItalic, contentDescription = "Italic", tint = ink, onClick = { applyMarkdown("*", "*") })
+                NfIconButton(icon = Icons.Rounded.FormatQuote, contentDescription = "Quote", tint = ink, onClick = { applyMarkdown("> ", lineStart = true) })
+                Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(20.dp).background(nfBorderStrong()))
+                NfIconButton(icon = Icons.Rounded.CheckBox, contentDescription = "Add checklist", tint = primary, onClick = {
+                    val firstItem = ChecklistItem(UUID.randomUUID().toString(), "", false)
+                    val newBlock = NoteBlock(id = UUID.randomUUID().toString(), type = "checklist", items = listOf(firstItem))
+                    insertElement(newBlock, focusKeyForNew = "item:${firstItem.id}")
+                })
+                NfIconButton(icon = Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = "Add bullets", tint = primary, onClick = {
+                    val firstItem = BulletItem(UUID.randomUUID().toString(), "")
+                    val newBlock = NoteBlock(id = UUID.randomUUID().toString(), type = "bullet", bulletItems = listOf(firstItem))
+                    insertElement(newBlock, focusKeyForNew = "item:${firstItem.id}")
+                })
+                NfIconButton(icon = Icons.Rounded.Code, contentDescription = "Add code", tint = primary, onClick = {
+                    val newBlock = NoteBlock(id = UUID.randomUUID().toString(), type = "code", code = "", language = "kotlin")
+                    insertElement(newBlock, focusKeyForNew = newBlock.id)
+                })
+                NfIconButton(icon = Icons.Rounded.Image, contentDescription = "Add photo", tint = primary, onClick = {
+                    vm.setPendingInsertionAnchor(note.id, currentAnchor())
+                    onPickPhoto(note.id)
+                })
+                NfIconButton(icon = Icons.Rounded.AttachFile, contentDescription = "Add file", tint = primary, onClick = {
+                    vm.setPendingInsertionAnchor(note.id, currentAnchor())
+                    onPickFile(note.id)
+                })
             }
-            NfIconButton(icon = Icons.Rounded.Title, contentDescription = "Heading", tint = ink, onClick = { appendToText("\n## ") })
-            NfIconButton(icon = Icons.Rounded.FormatBold, contentDescription = "Bold", tint = ink, onClick = { appendToText("**bold**") })
-            NfIconButton(icon = Icons.Rounded.FormatItalic, contentDescription = "Italic", tint = ink, onClick = { appendToText("*italic*") })
-            NfIconButton(icon = Icons.Rounded.FormatQuote, contentDescription = "Quote", tint = ink, onClick = { appendToText("\n> ") })
             Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(20.dp).background(nfBorderStrong()))
-            NfIconButton(icon = Icons.Rounded.CheckBox, contentDescription = "Add checklist", tint = primary, onClick = {
-                commit(
-                    nextBlocks = blocks + NoteBlock(id = UUID.randomUUID().toString(), type = "checklist", items = listOf(ChecklistItem(UUID.randomUUID().toString(), "", false))),
-                    debounce = false
-                )
-            })
-            NfIconButton(icon = Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = "Add bullets", tint = primary, onClick = {
-                commit(
-                    nextBlocks = blocks + NoteBlock(id = UUID.randomUUID().toString(), type = "bullet", bulletItems = listOf(BulletItem(UUID.randomUUID().toString(), ""))),
-                    debounce = false
-                )
-            })
-            NfIconButton(icon = Icons.Rounded.Code, contentDescription = "Add code", tint = primary, onClick = {
-                commit(nextBlocks = blocks + NoteBlock(id = UUID.randomUUID().toString(), type = "code", code = "", language = "kotlin"), debounce = false)
-            })
-            NfIconButton(icon = Icons.Rounded.Image, contentDescription = "Add photo", tint = primary, onClick = { onPickPhoto(note.id) })
-            NfIconButton(icon = Icons.Rounded.AttachFile, contentDescription = "Add file", tint = primary, onClick = { onPickFile(note.id) })
+            NfIconButton(
+                icon = Icons.Rounded.KeyboardHide,
+                contentDescription = "Hide keyboard",
+                tint = if (imeVisible) ink else scheme.onSurfaceVariant.copy(alpha = 0.65f),
+                onClick = dismissKeyboard
+            )
         }
+    }
+
+    if (showTrashConfirm) {
+        val label = title.ifBlank { "Untitled" }
+        NfConfirmDialog(
+            onDismissRequest = { showTrashConfirm = false },
+            title = "Move to Trash?",
+            message = "Move \"$label\" to Trash? You can restore it from Trash later.",
+            confirmLabel = "Move to Trash",
+            onConfirm = {
+                trashing = true
+                vm.trashNote(note.id)
+                if (showBackButton) onBack()
+            }
+        )
+    }
+
+    pendingRemoveBlock?.let { blk ->
+        val (dlgTitle, dlgMsg) = when (blk.type) {
+            "photo" -> "Remove photo?" to "This photo will be removed from the note."
+            "file" -> "Remove attachment?" to "Remove \"${blk.filename?.ifBlank { "this file" } ?: "this file"}\" from this note?"
+            "checklist" -> "Remove Checklist?" to "This block's content will be removed from the note."
+            "bullet" -> "Remove Bullet list?" to "This block's content will be removed from the note."
+            else -> "Remove Code block?" to "This block's content will be removed from the note."
+        }
+        NfConfirmDialog(
+            onDismissRequest = { pendingRemoveBlock = null },
+            title = dlgTitle,
+            message = dlgMsg,
+            confirmLabel = "Remove",
+            onConfirm = { removeBlockImmediately(blk) }
+        )
+    }
+}
+
+@Composable
+private fun TapToInsertTextSlot(onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(22.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClickLabel = "Insert text", onClick = onClick)
+            .semanticsLabel("Insert text"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        HorizontalDivider(modifier = Modifier.weight(1f), color = scheme.outline.copy(alpha = 0.6f))
+        Text(
+            "+ Text",
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant.copy(alpha = 0.55f)
+        )
+        HorizontalDivider(modifier = Modifier.weight(1f), color = scheme.outline.copy(alpha = 0.6f))
     }
 }
 
@@ -434,6 +696,10 @@ fun NoteEditorScreen(
 private fun ChecklistRow(
     item: ChecklistItem,
     ink: Color,
+    focusRequester: FocusRequester,
+    shouldFocus: Boolean,
+    onConsumeFocus: () -> Unit,
+    onFocused: () -> Unit,
     onCheckedChange: (Boolean) -> Unit,
     onTextChange: (String) -> Unit
 ) {
@@ -445,6 +711,13 @@ private fun ChecklistRow(
             lastChecked = item.checked
             pop.animateTo(1.18f, tween(90, easing = FastOutSlowInEasing))
             pop.animateTo(1f, tween(130, easing = FastOutSlowInEasing))
+        }
+    }
+    LaunchedEffect(shouldFocus) {
+        if (shouldFocus) {
+            delay(16)
+            runCatching { focusRequester.requestFocus() }
+            onConsumeFocus()
         }
     }
     val textColor by animateColorAsState(if (item.checked) scheme.onSurfaceVariant else ink, NfMotion.quick(), label = "checklistText")
@@ -471,7 +744,10 @@ private fun ChecklistRow(
                 if (item.text.isEmpty()) Text("To-do item…", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
                 inner()
             },
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(focusRequester)
+                .onFocusChanged { if (it.isFocused) onFocused() }
         )
     }
 }
@@ -493,18 +769,21 @@ private fun AnimatedBlock(
         enter = expandVertically(tween(200, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) + fadeIn(tween(200)),
         exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top) + fadeOut(tween(160))
     ) {
-        Box(Modifier.padding(bottom = 12.dp)) { content() }
+        Box(Modifier.padding(bottom = 6.dp)) { content() }
     }
 }
 
 /** Folder chip with an anchored Material dropdown (Unfiled + every folder, checkmark on current). */
 @Composable
-private fun FolderPickerChip(sections: List<Section>, selectedId: String?, onSelect: (String?) -> Unit) {
+private fun FolderPickerChip(sections: List<Section>, selectedId: String?, onOpen: () -> Unit, onSelect: (String?) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val current = sections.firstOrNull { it.id == selectedId }
     Box {
         AssistChip(
-            onClick = { open = true },
+            onClick = {
+                onOpen()
+                open = true
+            },
             label = { Text(current?.name ?: "Unfiled", maxLines = 1) },
             leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
             trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -577,27 +856,68 @@ private fun BlockHeader(icon: ImageVector, label: String, onRemove: () -> Unit, 
 private fun EditorBlock(
     block: NoteBlock,
     ink: Color,
+    isOnlyBlock: Boolean,
+    isLastBlock: Boolean,
+    textValue: TextFieldValue?,
+    onTextValueChange: (TextFieldValue) -> Unit,
+    requesterFor: (String) -> FocusRequester,
+    pendingFocusKey: String?,
+    onConsumeFocus: (String) -> Unit,
+    onRequestFocusKey: (String) -> Unit,
+    onFocused: () -> Unit,
     resolveUrl: (String?) -> String,
     onChange: (NoteBlock, Boolean) -> Unit,
+    onExitListToText: (NoteBlock?) -> Unit,
     onRemove: () -> Unit,
     onOpenPhoto: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val primary = scheme.primary
     when (block.type) {
-        "text" -> BasicTextField(
-            value = block.content.orEmpty(),
-            onValueChange = { onChange(block.copy(content = it), false) },
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink, lineHeight = 24.sp),
-            cursorBrush = SolidColor(primary),
-            decorationBox = { inner ->
-                if (block.content.isNullOrEmpty()) {
-                    Text("Start writing Markdown or thoughts…", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
+        "text" -> {
+            val requester = requesterFor(block.id)
+            var isFocused by remember(block.id) { mutableStateOf(false) }
+            LaunchedEffect(pendingFocusKey) {
+                if (pendingFocusKey == block.id) {
+                    delay(16)
+                    runCatching { requester.requestFocus() }
+                    onConsumeFocus(block.id)
                 }
-                inner()
-            },
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 72.dp)
-        )
+            }
+            val tfv = textValue ?: TextFieldValue(block.content.orEmpty())
+            BasicTextField(
+                value = tfv,
+                onValueChange = onTextValueChange,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink, lineHeight = 24.sp),
+                cursorBrush = SolidColor(primary),
+                decorationBox = { inner ->
+                    if (tfv.text.isEmpty()) {
+                        val hint = when {
+                            isOnlyBlock -> "Start writing…"
+                            isFocused || isLastBlock -> "Write text…"
+                            else -> null
+                        }
+                        if (hint != null) {
+                            Text(
+                                hint,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = scheme.onSurfaceVariant.copy(alpha = if (isOnlyBlock) 0.55f else 0.42f)
+                            )
+                        }
+                    }
+                    inner()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 28.dp)
+                    .padding(vertical = 2.dp)
+                    .focusRequester(requester)
+                    .onFocusChanged { fs ->
+                        isFocused = fs.isFocused
+                        if (fs.isFocused) onFocused()
+                    }
+            )
+        }
 
         "checklist" -> {
             val items = block.items.orEmpty()
@@ -614,7 +934,8 @@ private fun EditorBlock(
                     }
                     NfProgressBar(fraction = if (items.isEmpty()) 0f else done.toFloat() / items.size, modifier = Modifier.padding(bottom = 4.dp))
                     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
-                        items.forEach { item ->
+                        items.forEachIndexed { itemIdx, item ->
+                            val itemKey = "item:${item.id}"
                             key(item.id) {
                                 val appear = remember { MutableTransitionState(item.id in initialItemIds) }
                                 appear.targetState = true
@@ -625,17 +946,45 @@ private fun EditorBlock(
                                     ChecklistRow(
                                         item = item,
                                         ink = ink,
+                                        focusRequester = requesterFor(itemKey),
+                                        shouldFocus = pendingFocusKey == itemKey,
+                                        onConsumeFocus = { onConsumeFocus(itemKey) },
+                                        onFocused = onFocused,
                                         onCheckedChange = { checked ->
                                             onChange(block.copy(items = items.map { if (it.id == item.id) it.copy(checked = checked) else it }), true)
                                         },
-                                        onTextChange = { txt -> onChange(block.copy(items = items.map { if (it.id == item.id) it.copy(text = txt) else it }), false) }
+                                        onTextChange = { txt ->
+                                            if (txt.contains('\n')) {
+                                                val isLastItem = itemIdx == items.lastIndex
+                                                if (item.text.isEmpty() && isLastItem) {
+                                                    val remaining = items.dropLast(1)
+                                                    onExitListToText(if (remaining.isEmpty()) null else block.copy(items = remaining))
+                                                } else {
+                                                    val before = txt.substringBefore('\n')
+                                                    val after = txt.substringAfter('\n').replace("\n", " ")
+                                                    val nextItem = ChecklistItem(UUID.randomUUID().toString(), after, false)
+                                                    val nextItems = items.toMutableList().apply {
+                                                        this[itemIdx] = item.copy(text = before)
+                                                        add(itemIdx + 1, nextItem)
+                                                    }
+                                                    onRequestFocusKey("item:${nextItem.id}")
+                                                    onChange(block.copy(items = nextItems), true)
+                                                }
+                                            } else {
+                                                onChange(block.copy(items = items.map { if (it.id == item.id) it.copy(text = txt) else it }), false)
+                                            }
+                                        }
                                     )
                                 }
                             }
                         }
                     }
                     TextButton(
-                        onClick = { onChange(block.copy(items = items + ChecklistItem(UUID.randomUUID().toString(), "", false)), true) },
+                        onClick = {
+                            val nextItem = ChecklistItem(UUID.randomUUID().toString(), "", false)
+                            onRequestFocusKey("item:${nextItem.id}")
+                            onChange(block.copy(items = items + nextItem), true)
+                        },
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -651,24 +1000,60 @@ private fun EditorBlock(
             NfCard(modifier = Modifier.fillMaxWidth().animateContentSize(), padding = 12.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     BlockHeader(Icons.AutoMirrored.Rounded.FormatListBulleted, "Bullet list", onRemove)
-                    items.forEach { item ->
+                    items.forEachIndexed { itemIdx, item ->
+                        val itemKey = "item:${item.id}"
+                        val itemRequester = requesterFor(itemKey)
+                        LaunchedEffect(pendingFocusKey) {
+                            if (pendingFocusKey == itemKey) {
+                                delay(16)
+                                runCatching { itemRequester.requestFocus() }
+                                onConsumeFocus(itemKey)
+                            }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(Modifier.padding(start = 6.dp).size(6.dp).clip(CircleShape).background(primary))
                             BasicTextField(
                                 value = item.text,
-                                onValueChange = { txt -> onChange(block.copy(bulletItems = items.map { if (it.id == item.id) it.copy(text = txt) else it }), false) },
+                                onValueChange = { txt ->
+                                    if (txt.contains('\n')) {
+                                        val isLastItem = itemIdx == items.lastIndex
+                                        if (item.text.isEmpty() && isLastItem) {
+                                            val remaining = items.dropLast(1)
+                                            onExitListToText(if (remaining.isEmpty()) null else block.copy(bulletItems = remaining))
+                                        } else {
+                                            val before = txt.substringBefore('\n')
+                                            val after = txt.substringAfter('\n').replace("\n", " ")
+                                            val nextItem = BulletItem(UUID.randomUUID().toString(), after)
+                                            val nextItems = items.toMutableList().apply {
+                                                this[itemIdx] = item.copy(text = before)
+                                                add(itemIdx + 1, nextItem)
+                                            }
+                                            onRequestFocusKey("item:${nextItem.id}")
+                                            onChange(block.copy(bulletItems = nextItems), true)
+                                        }
+                                    } else {
+                                        onChange(block.copy(bulletItems = items.map { if (it.id == item.id) it.copy(text = txt) else it }), false)
+                                    }
+                                },
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink),
                                 cursorBrush = SolidColor(primary),
                                 decorationBox = { inner ->
                                     if (item.text.isEmpty()) Text("List item…", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
                                     inner()
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(itemRequester)
+                                    .onFocusChanged { if (it.isFocused) onFocused() }
                             )
                         }
                     }
                     TextButton(
-                        onClick = { onChange(block.copy(bulletItems = items + BulletItem(UUID.randomUUID().toString(), "")), true) },
+                        onClick = {
+                            val nextItem = BulletItem(UUID.randomUUID().toString(), "")
+                            onRequestFocusKey("item:${nextItem.id}")
+                            onChange(block.copy(bulletItems = items + nextItem), true)
+                        },
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -679,28 +1064,40 @@ private fun EditorBlock(
             }
         }
 
-        "code" -> NfCard(modifier = Modifier.fillMaxWidth(), padding = 12.dp) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                BlockHeader(Icons.Rounded.Code, "Code", onRemove) {
-                    CodeLanguageChip(language = block.language ?: "plaintext") { lang -> onChange(block.copy(language = lang), true) }
-                    Spacer(Modifier.width(4.dp))
+        "code" -> {
+            val codeRequester = requesterFor(block.id)
+            LaunchedEffect(pendingFocusKey) {
+                if (pendingFocusKey == block.id) {
+                    delay(16)
+                    runCatching { codeRequester.requestFocus() }
+                    onConsumeFocus(block.id)
                 }
-                BasicTextField(
-                    value = block.code.orEmpty(),
-                    onValueChange = { onChange(block.copy(code = it), false) },
-                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = ink, lineHeight = 20.sp),
-                    cursorBrush = SolidColor(primary),
-                    decorationBox = { inner ->
-                        if (block.code.isNullOrEmpty()) Text("// Paste or write code…", fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
-                        inner()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(NfRadius.chip))
-                        .background(scheme.surfaceVariant)
-                        .padding(10.dp)
-                        .defaultMinSize(minHeight = 64.dp)
-                )
+            }
+            NfCard(modifier = Modifier.fillMaxWidth(), padding = 12.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BlockHeader(Icons.Rounded.Code, "Code", onRemove) {
+                        CodeLanguageChip(language = block.language ?: "plaintext") { lang -> onChange(block.copy(language = lang), true) }
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    BasicTextField(
+                        value = block.code.orEmpty(),
+                        onValueChange = { onChange(block.copy(code = it), false) },
+                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = ink, lineHeight = 20.sp),
+                        cursorBrush = SolidColor(primary),
+                        decorationBox = { inner ->
+                            if (block.code.isNullOrEmpty()) Text("// Paste or write code…", fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
+                            inner()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(NfRadius.chip))
+                            .background(scheme.surfaceVariant)
+                            .padding(10.dp)
+                            .defaultMinSize(minHeight = 64.dp)
+                            .focusRequester(codeRequester)
+                            .onFocusChanged { if (it.isFocused) onFocused() }
+                    )
+                }
             }
         }
 
@@ -737,7 +1134,10 @@ private fun EditorBlock(
                     if (block.caption.isNullOrEmpty()) Text("Add a caption…", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant.copy(alpha = 0.55f))
                     inner()
                 },
-                modifier = Modifier.fillMaxWidth().padding(12.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp)
+                    .onFocusChanged { if (it.isFocused) onFocused() }
             )
         }
 

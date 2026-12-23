@@ -46,6 +46,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -170,7 +172,13 @@ private fun SignedInShell(
 
     val navState = remember { FloatingNavState() }
     val navScroll = rememberFloatingNavScrollConnection(navState)
-    LaunchedEffect(state.activeTab) { navState.minimized = false }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(state.activeTab) {
+        navState.minimized = false
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
 
     val openNote: (String) -> Unit = { id -> vm.setActiveNote(id) }
     val newNote: () -> Unit = { vm.createNote(locked = state.activeTab == NoteFlowTab.LOCKED && state.pinUnlocked) }
@@ -298,7 +306,11 @@ private fun SignedInShell(
                         val railInteraction = remember { MutableInteractionSource() }
                         NavigationRailItem(
                             selected = active,
-                            onClick = { vm.selectTab(dest.tab) },
+                            onClick = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                vm.selectTab(dest.tab)
+                            },
                             interactionSource = railInteraction,
                             modifier = Modifier.nfPressFeedback(railInteraction, pressedScale = 0.96f),
                             icon = {
@@ -406,6 +418,8 @@ private fun SignedInShell(
                             minimized = navState.minimized,
                             darkTheme = darkTheme,
                             onSelect = { tab ->
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
                                 if (tab == state.activeTab) navState.minimized = false else vm.selectTab(tab)
                             },
                             onExpand = { navState.minimized = false },

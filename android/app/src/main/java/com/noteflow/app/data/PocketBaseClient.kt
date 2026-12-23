@@ -287,6 +287,7 @@ class PocketBaseClient(
         put("is_pinned", note.isPinned)
         put("locked", note.isLocked)
         if (note.sectionId != null) put("section", note.sectionId) else put("section", JsonNull)
+        if (note.deletedAt != null) put("deleted_at", note.deletedAt)
     }.toString()
 
     fun noteToUpdateJson(note: Note): String = buildJsonObject {

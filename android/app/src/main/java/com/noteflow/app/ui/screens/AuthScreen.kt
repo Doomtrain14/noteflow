@@ -102,7 +102,7 @@ fun AuthScreen(
         if (isRegister) onRegister(username, email, password) else onLogin(identifier, password)
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().nfDismissKeyboardOnTapOutside()) {
         AuthBackdrop(clock = clock, darkTheme = darkTheme, modifier = Modifier.fillMaxSize())
 
         Box(

@@ -66,6 +66,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
@@ -114,11 +116,15 @@ private fun sortLabel(order: SortOrder) = when (order) {
  * Collapses the header after ~40 px of continuous finger scrolling into the list and expands it
  * after the same amount the other way. Flings and programmatic scrolls are ignored.
  */
-private class HeaderCollapseConnection(private val onCollapse: (Boolean) -> Unit) : NestedScrollConnection {
+private class HeaderCollapseConnection(
+    private val onCollapse: (Boolean) -> Unit,
+    private val onUserScroll: () -> Unit
+) : NestedScrollConnection {
     private var accumulated = 0f
 
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         if (source != NestedScrollSource.UserInput || available.y == 0f) return Offset.Zero
+        onUserScroll()
         if ((available.y < 0f) != (accumulated < 0f)) accumulated = 0f
         accumulated += available.y
         if (accumulated < -THRESHOLD) {
@@ -157,9 +163,15 @@ fun NotesListScreen(
     onNewNote: () -> Unit
 ) {
     val bottomClearance = LocalBottomBarClearance.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard: () -> Unit = {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
     val activeSection = state.sections.firstOrNull { it.id == state.activeSectionId }
-    val heading = activeSection?.name ?: state.activeTag?.let { "#$it" } ?: "Notes"
     val isTrash = state.quickFilter == QuickFilter.TRASH
+    val heading = if (isTrash) "Trash" else activeSection?.name ?: state.activeTag?.let { "#$it" } ?: "Notes"
     val notes = state.filteredNotes
     val now = rememberNow()
     val layout = state.notesLayout
@@ -177,7 +189,12 @@ fun NotesListScreen(
     val timelineState = rememberLazyListState()
     val gridState = rememberLazyStaggeredGridState()
     var headerCollapsed by remember { mutableStateOf(false) }
-    val headerScroll = remember { HeaderCollapseConnection { headerCollapsed = it } }
+    val headerScroll = remember(focusManager, keyboardController) {
+        HeaderCollapseConnection(
+            onCollapse = { headerCollapsed = it },
+            onUserScroll = dismissKeyboard
+        )
+    }
     val atTop by remember(kind) {
         derivedStateOf {
             when (kind) {
@@ -192,6 +209,9 @@ fun NotesListScreen(
 
     var pullRequested by remember { mutableStateOf(false) }
     LaunchedEffect(state.isSyncing) { if (!state.isSyncing) pullRequested = false }
+
+    var pendingDeleteNote by remember { mutableStateOf<Note?>(null) }
+    var showEmptyTrashConfirm by remember { mutableStateOf(false) }
 
     // Replays the card reveal when what the list shows changes (not on sync refreshes or edits).
     val settledQuery by produceState(state.searchQuery, state.searchQuery) {
@@ -225,15 +245,22 @@ fun NotesListScreen(
         isTrash = isTrash,
         now = now,
         resolveUrl = vm.api::resolveFileUrl,
-        onSelect = { id -> if (!isTrash) onSelectNote(id) },
+        onSelect = { id ->
+            dismissKeyboard()
+            if (!isTrash) onSelectNote(id)
+        },
         onRestore = { id -> removeAnimated(id) { vm.restoreNote(it) } },
-        onDelete = { id -> removeAnimated(id) { vm.permanentlyDeleteNote(it) } },
+        onDelete = { id ->
+            dismissKeyboard()
+            pendingDeleteNote = notes.firstOrNull { it.id == id } ?: state.trashedNotes.firstOrNull { it.id == id }
+        },
         deletingIds = deletingIds
     )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .nfDismissKeyboardOnTapOutside()
             .nestedScroll(headerScroll)
     ) {
         NotesHeader(
@@ -245,10 +272,57 @@ fun NotesListScreen(
                 else -> "${notes.size} notes"
             },
             collapsed = headerCollapsed,
-            filterActive = activeSection != null || state.activeTag != null,
-            onNewNote = onNewNote,
+            filterActive = !isTrash && (activeSection != null || state.activeTag != null),
+            onNewNote = {
+                dismissKeyboard()
+                onNewNote()
+            },
+            onDismissKeyboard = dismissKeyboard,
             vm = vm
         )
+
+        if (isTrash && state.trashedNotes.isNotEmpty()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(NfRadius.card),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        "Deleted notes stay here until emptied.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2
+                    )
+                    NfSecondaryButton(
+                        text = "Empty Trash",
+                        icon = Icons.Rounded.DeleteSweep,
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            dismissKeyboard()
+                            showEmptyTrashConfirm = true
+                        },
+                        height = 34.dp
+                    )
+                }
+            }
+        }
 
         val refreshState = rememberPullToRefreshState()
         PullToRefreshBox(
@@ -325,6 +399,28 @@ fun NotesListScreen(
             }
         }
     }
+
+    pendingDeleteNote?.let { target ->
+        val label = target.title.ifBlank { "Untitled" }
+        NfConfirmDialog(
+            onDismissRequest = { pendingDeleteNote = null },
+            title = "Delete note forever?",
+            message = "\"$label\" will be permanently deleted. This can't be undone.",
+            confirmLabel = "Delete forever",
+            onConfirm = { removeAnimated(target.id) { vm.permanentlyDeleteNote(it) } }
+        )
+    }
+
+    if (showEmptyTrashConfirm) {
+        val count = state.trashedNotes.size
+        NfConfirmDialog(
+            onDismissRequest = { showEmptyTrashConfirm = false },
+            title = "Empty Trash?",
+            message = "Permanently delete all $count notes in Trash? This can't be undone.",
+            confirmLabel = "Empty Trash",
+            onConfirm = { vm.emptyTrash() }
+        )
+    }
 }
 
 @Composable
@@ -335,6 +431,7 @@ private fun NotesHeader(
     collapsed: Boolean,
     filterActive: Boolean,
     onNewNote: () -> Unit,
+    onDismissKeyboard: () -> Unit,
     vm: NoteFlowViewModel
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -392,6 +489,7 @@ private fun NotesHeader(
                 LayoutMenuButton(
                     layout = state.notesLayout,
                     grouping = state.notesGrouping,
+                    onOpen = onDismissKeyboard,
                     onLayout = { vm.setNotesLayout(it) },
                     onGrouping = { vm.setNotesGrouping(it) }
                 )
@@ -412,7 +510,7 @@ private fun NotesHeader(
                 placeholder = "Search notes, tags…",
                 modifier = Modifier.weight(1f)
             )
-            SortMenuButton(order = state.sortOrder, onSelect = { vm.setSortOrder(it) })
+            SortMenuButton(order = state.sortOrder, onOpen = onDismissKeyboard, onSelect = { vm.setSortOrder(it) })
         }
 
         androidx.compose.animation.AnimatedVisibility(
@@ -429,7 +527,10 @@ private fun NotesHeader(
             ) {
                 if (filterActive) {
                     AssistChip(
-                        onClick = { vm.clearFilter() },
+                        onClick = {
+                            onDismissKeyboard()
+                            vm.clearFilter()
+                        },
                         label = { Text("Clear filter") },
                         leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         shape = RoundedCornerShape(NfRadius.chip),
@@ -453,7 +554,10 @@ private fun NotesHeader(
                     val chipSelected = state.quickFilter == filter
                     FilterChip(
                         selected = chipSelected,
-                        onClick = { vm.setQuickFilter(filter) },
+                        onClick = {
+                            onDismissKeyboard()
+                            vm.setQuickFilter(filter)
+                        },
                         label = {
                             Text(if (filter == QuickFilter.TRASH && state.trashedNotes.isNotEmpty()) "Trash ${state.trashedNotes.size}" else filter.label)
                         },
@@ -473,12 +577,16 @@ private fun NotesHeader(
 private fun LayoutMenuButton(
     layout: NotesLayout,
     grouping: NoteGrouping,
+    onOpen: () -> Unit,
     onLayout: (NotesLayout) -> Unit,
     onGrouping: (NoteGrouping) -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        NfSquareButton(icon = layout.icon(), contentDescription = "Layout and grouping", onClick = { open = true }, size = 40.dp)
+        NfSquareButton(icon = layout.icon(), contentDescription = "Layout and grouping", onClick = {
+            onOpen()
+            open = true
+        }, size = 40.dp)
         NfDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             NfMenuHeader("Layout")
             NotesLayout.entries.forEach { option ->
@@ -500,10 +608,13 @@ private fun LayoutMenuButton(
 }
 
 @Composable
-private fun SortMenuButton(order: SortOrder, onSelect: (SortOrder) -> Unit) {
+private fun SortMenuButton(order: SortOrder, onOpen: () -> Unit, onSelect: (SortOrder) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        NfSquareButton(icon = Icons.Rounded.SwapVert, contentDescription = "Sort: ${sortLabel(order)}", onClick = { open = true })
+        NfSquareButton(icon = Icons.Rounded.SwapVert, contentDescription = "Sort: ${sortLabel(order)}", onClick = {
+            onOpen()
+            open = true
+        })
         NfDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             NfMenuHeader("Sort by")
             SortOrder.entries.forEach { option ->

@@ -45,6 +45,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.noteflow.app.BuildConfig
+import com.noteflow.app.data.Section
 import com.noteflow.app.data.ServerConfig
 import com.noteflow.app.data.ServerMode
 import com.noteflow.app.ui.NoteFlowUiState
@@ -68,14 +71,19 @@ import java.time.Instant
 @Composable
 fun FoldersScreen(state: NoteFlowUiState, vm: NoteFlowViewModel) {
     val bottomClearance = LocalBottomBarClearance.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var newName by remember { mutableStateOf("") }
+    var pendingDeleteSection by remember { mutableStateOf<Section?>(null) }
     fun add() {
         if (newName.isBlank()) return
         vm.createSection(newName)
         newName = ""
+        focusManager.clearFocus()
+        keyboardController?.hide()
     }
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
+    Column(modifier = Modifier.fillMaxSize().nfDismissKeyboardOnTapOutside().statusBarsPadding().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(12.dp))
         NfScreenHeader(title = "Folders", subtitle = "${state.sections.size} folders")
         Spacer(Modifier.height(12.dp))
@@ -103,7 +111,11 @@ fun FoldersScreen(state: NoteFlowUiState, vm: NoteFlowViewModel) {
                     icon = Icons.Rounded.Inbox,
                     title = "All notes",
                     subtitle = "${state.activeNotes.count { it.sectionId == null }} unfiled · ${state.activeNotes.size} total",
-                    onClick = { vm.openFolder(null) },
+                    onClick = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        vm.openFolder(null)
+                    },
                     modifier = nfAnimateItem().nfBubbleReveal(itemKey = "all", revealKey = Unit, staggerIndex = 0, isScrolling = scrolling)
                 )
             }
@@ -113,7 +125,11 @@ fun FoldersScreen(state: NoteFlowUiState, vm: NoteFlowViewModel) {
                     icon = Icons.Rounded.Folder,
                     title = sec.name,
                     subtitle = "$count ${if (count == 1) "note" else "notes"}",
-                    onClick = { vm.openFolder(sec.id) },
+                    onClick = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        vm.openFolder(sec.id)
+                    },
                     modifier = nfAnimateItem().nfBubbleReveal(
                         itemKey = sec.id,
                         revealKey = Unit,
@@ -121,11 +137,30 @@ fun FoldersScreen(state: NoteFlowUiState, vm: NoteFlowViewModel) {
                         isScrolling = scrolling
                     ),
                     trailing = {
-                        NfIconButton(icon = Icons.Rounded.DeleteOutline, contentDescription = "Delete folder ${sec.name}", tint = MaterialTheme.colorScheme.error, onClick = { vm.deleteSection(sec.id) })
+                        NfIconButton(
+                            icon = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Delete folder ${sec.name}",
+                            tint = MaterialTheme.colorScheme.error,
+                            onClick = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                pendingDeleteSection = sec
+                            }
+                        )
                     }
                 )
             }
         }
+    }
+
+    pendingDeleteSection?.let { sec ->
+        NfConfirmDialog(
+            onDismissRequest = { pendingDeleteSection = null },
+            title = "Delete folder?",
+            message = "Delete \"${sec.name}\"? Notes inside will stay in Unfiled.",
+            confirmLabel = "Delete",
+            onConfirm = { vm.deleteSection(sec.id) }
+        )
     }
 }
 
@@ -160,7 +195,7 @@ fun TagsScreen(state: NoteFlowUiState, vm: NoteFlowViewModel) {
     val max = tags.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
     val primary = MaterialTheme.colorScheme.primary
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
+    Column(modifier = Modifier.fillMaxSize().nfDismissKeyboardOnTapOutside().statusBarsPadding().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(12.dp))
         NfScreenHeader(title = "Tags", subtitle = "${tags.size} tags")
         Spacer(Modifier.height(14.dp))
@@ -218,7 +253,7 @@ fun LockedVaultScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
+    Column(modifier = Modifier.fillMaxSize().nfDismissKeyboardOnTapOutside().statusBarsPadding().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(12.dp))
         NfScreenHeader(title = "Locked Vault", subtitle = "${state.lockedNotes.size} protected") {
             if (state.hasPinCode && state.pinUnlocked) {
@@ -350,10 +385,13 @@ fun SettingsScreen(state: NoteFlowUiState, vm: NoteFlowViewModel, onRequestPinSe
     var draftMode by remember(state.serverMode) { mutableStateOf(state.serverMode) }
     var draftUrl by remember(state.customServerUrl) { mutableStateOf(state.customServerUrl) }
     var pendingSwitch by remember { mutableStateOf<Pair<ServerMode, String>?>(null) }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
+    var showRemovePinConfirm by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .nfDismissKeyboardOnTapOutside()
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
@@ -379,7 +417,7 @@ fun SettingsScreen(state: NoteFlowUiState, vm: NoteFlowViewModel, onRequestPinSe
                     text = "Sign out",
                     icon = Icons.AutoMirrored.Rounded.Logout,
                     tint = scheme.error,
-                    onClick = { vm.logout() },
+                    onClick = { showSignOutConfirm = true },
                     height = 36.dp
                 )
             }
@@ -439,7 +477,7 @@ fun SettingsScreen(state: NoteFlowUiState, vm: NoteFlowViewModel, onRequestPinSe
                         text = "Remove PIN",
                         icon = Icons.Rounded.DeleteOutline,
                         tint = scheme.error,
-                        onClick = { vm.removePinCode() },
+                        onClick = { showRemovePinConfirm = true },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -553,6 +591,26 @@ fun SettingsScreen(state: NoteFlowUiState, vm: NoteFlowViewModel, onRequestPinSe
             },
             confirmLabel = "Switch & sign out",
             onConfirm = { vm.switchServer(mode, url) }
+        )
+    }
+
+    if (showSignOutConfirm) {
+        NfConfirmDialog(
+            onDismissRequest = { showSignOutConfirm = false },
+            title = "Sign out?",
+            message = "Are you sure you want to sign out of NoteFlow?",
+            confirmLabel = "Sign out",
+            onConfirm = { vm.logout() }
+        )
+    }
+
+    if (showRemovePinConfirm) {
+        NfConfirmDialog(
+            onDismissRequest = { showRemovePinConfirm = false },
+            title = "Remove Vault PIN?",
+            message = "Locked notes will require setting a new PIN before locking again.",
+            confirmLabel = "Remove PIN",
+            onConfirm = { vm.removePinCode() }
         )
     }
 }

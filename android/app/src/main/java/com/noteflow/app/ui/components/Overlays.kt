@@ -27,7 +27,10 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarData
@@ -153,6 +156,74 @@ fun NfDialog(
                     .pointerInput(Unit) { detectTapGestures { } }
             ) {
                 content(dismiss)
+            }
+        }
+    }
+}
+
+/** Themed Sanka confirmation dialog (scale 0.94 -> 1 + scrim fade) with styled destructive confirm action. */
+@Composable
+fun NfConfirmDialog(
+    onDismissRequest: () -> Unit,
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    dismissLabel: String = "Cancel",
+    destructive: Boolean = true,
+    icon: ImageVector? = null
+) {
+    val scheme = MaterialTheme.colorScheme
+    var acted by remember { mutableStateOf(false) }
+    NfDialog(onDismissRequest = onDismissRequest) { dismiss ->
+        Surface(
+            shape = RoundedCornerShape(NfRadius.sheet),
+            color = scheme.surface,
+            border = BorderStroke(1.dp, scheme.outline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (icon != null) {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = if (destructive) scheme.error else scheme.primary,
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    )
+                }
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = scheme.onSurface,
+                    textAlign = if (icon != null) TextAlign.Center else TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(message, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = dismiss) { Text(dismissLabel) }
+                    Button(
+                        onClick = {
+                            if (!acted) {
+                                acted = true
+                                onConfirm()
+                                dismiss()
+                            }
+                        },
+                        shape = RoundedCornerShape(NfRadius.button),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (destructive) scheme.error else scheme.primary,
+                            contentColor = if (destructive) scheme.onError else scheme.onPrimary
+                        )
+                    ) {
+                        Text(confirmLabel, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
         }
     }

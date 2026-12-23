@@ -85,8 +85,10 @@ data class NoteFlowUiState(
                     QuickFilter.ATTACHMENTS -> if (!n.hasAttachments()) return@filter false
                     else -> {}
                 }
-                if (activeSectionId != null && n.sectionId != activeSectionId) return@filter false
-                if (activeTag != null && activeTag !in n.tags) return@filter false
+                if (quickFilter != QuickFilter.TRASH) {
+                    if (activeSectionId != null && n.sectionId != activeSectionId) return@filter false
+                    if (activeTag != null && activeTag !in n.tags) return@filter false
+                }
                 if (q.isEmpty()) return@filter true
                 if (n.title.lowercase().contains(q)) return@filter true
                 if (n.isLocked && !pinUnlocked) return@filter false
@@ -95,6 +97,25 @@ data class NoteFlowUiState(
             }
             return NoteOrganizer.sortNotes(filtered, sortOrder)
         }
+}
+
+internal fun mergeNoteUpdate(
+    existing: Note?,
+    updated: Note,
+    allowClearDeletedAt: Boolean = false,
+    nowIso: String = Instant.now().toString()
+): Note {
+    val preservedDeletedAt = when {
+        allowClearDeletedAt -> updated.deletedAt
+        existing?.deletedAt != null -> existing.deletedAt
+        else -> updated.deletedAt
+    }
+    return updated.copy(
+        deletedAt = preservedDeletedAt,
+        updatedAt = nowIso,
+        createdAt = existing?.createdAt ?: updated.createdAt,
+        serverUpdatedAt = existing?.serverUpdatedAt ?: updated.serverUpdatedAt
+    )
 }
 
 class NoteFlowViewModel(application: Application) : AndroidViewModel(application) {
@@ -112,8 +133,11 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
     private val saveMutex = Mutex()
     /** Notes with local changes the server hasn't acknowledged yet (value = edit sequence). */
     private val unsyncedEdits = HashMap<String, Long>()
+    /** Latest edit sequence per note so a sync started earlier cannot clobber a newer local write. */
+    private val lastEditedSeq = HashMap<String, Long>()
     private var editCounter = 0L
     private val deletesInFlight = HashSet<String>()
+    private var pendingInsertionAnchor: Pair<String, InsertionAnchor>? = null
 
     private var syncJob: Job? = null
     private var retryJob: Job? = null
@@ -187,7 +211,12 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setSearchQuery(q: String) = _state.update { it.copy(searchQuery = q) }
-    fun setQuickFilter(f: QuickFilter) = _state.update { it.copy(quickFilter = f) }
+    fun setQuickFilter(f: QuickFilter) {
+        _state.update { it.copy(quickFilter = f) }
+        if (f == QuickFilter.TRASH && _state.value.isAuthenticated) {
+            syncNow()
+        }
+    }
 
     fun setSortOrder(order: SortOrder) {
         store.sortOrder = order
@@ -329,6 +358,8 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
         retryJob?.cancel()
         retryAttempt = 0
         unsyncedEdits.clear()
+        lastEditedSeq.clear()
+        pendingInsertionAnchor = null
         store.clearSession()
         _state.update {
             NoteFlowUiState(
@@ -390,9 +421,10 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(isSyncing = true) }
         try {
             flushQueue()
+            val syncStartSeq = editCounter
             val remoteNotes = api.fetchNotes(user.id)
             val remoteSections = api.fetchSections(user.id)
-            mergeRemote(remoteNotes, remoteSections)
+            mergeRemote(remoteNotes, remoteSections, syncStartSeq)
             retryAttempt = 0
             _state.update { it.copy(isOffline = false) }
             if (store.loadQueue().isNotEmpty()) scheduleRetry()
@@ -573,11 +605,12 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(notes = next) }
     }
 
-    private fun mergeRemote(remoteNotes: List<Note>, remoteSections: List<Section>) {
+    private fun mergeRemote(remoteNotes: List<Note>, remoteSections: List<Section>, syncStartSeq: Long) {
         val ops = store.loadQueue()
         val noteOps = ops.filter { it.collection == "notes" }
         val deletedNotes = noteOps.filter { it.type == "delete" }.map { it.recordId }.toSet() + deletesInFlight
-        val keepLocal = unsyncedEdits.keys + noteOps.map { it.recordId }
+        val editedDuringSync = lastEditedSeq.filterValues { it > syncStartSeq }.keys
+        val keepLocal = unsyncedEdits.keys + editedDuringSync + noteOps.map { it.recordId }
         val local = _state.value.notes.associateBy { it.id }
         val remoteIds = remoteNotes.mapTo(HashSet()) { it.id }
         val mergedNotes = remoteNotes
@@ -598,7 +631,9 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun markUnsynced(noteId: String) {
-        unsyncedEdits[noteId] = ++editCounter
+        val seq = ++editCounter
+        unsyncedEdits[noteId] = seq
+        lastEditedSeq[noteId] = seq
     }
 
     /**
@@ -690,12 +725,12 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateNote(updated: Note, debounce: Boolean = true) {
+        applyNoteUpdate(updated, debounce = debounce, allowClearDeletedAt = false)
+    }
+
+    private fun applyNoteUpdate(updated: Note, debounce: Boolean, allowClearDeletedAt: Boolean) {
         val existing = _state.value.notes.firstOrNull { it.id == updated.id }
-        val stamped = updated.copy(
-            updatedAt = Instant.now().toString(),
-            createdAt = existing?.createdAt ?: updated.createdAt,
-            serverUpdatedAt = existing?.serverUpdatedAt ?: updated.serverUpdatedAt
-        )
+        val stamped = mergeNoteUpdate(existing, updated, allowClearDeletedAt = allowClearDeletedAt)
         val nextList = _state.value.notes.map { if (it.id == stamped.id) stamped else it }
         store.saveNotes(nextList)
         _state.update { it.copy(notes = nextList) }
@@ -710,15 +745,34 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun trashNote(id: String) {
+        saveDebouncer.cancel(id)
         val note = _state.value.notes.firstOrNull { it.id == id } ?: return
         val trashed = note.copy(deletedAt = Instant.now().toString())
         if (_state.value.activeNoteId == id) _state.update { it.copy(activeNoteId = null) }
-        updateNote(trashed, debounce = false)
+        applyNoteUpdate(trashed, debounce = false, allowClearDeletedAt = false)
     }
 
     fun restoreNote(id: String) {
+        saveDebouncer.cancel(id)
         val note = _state.value.notes.firstOrNull { it.id == id } ?: return
-        updateNote(note.copy(deletedAt = null), debounce = false)
+        applyNoteUpdate(note.copy(deletedAt = null), debounce = false, allowClearDeletedAt = true)
+    }
+
+    private suspend fun deleteNoteMedia(note: Note?) {
+        note?.blocks?.forEach { b ->
+            val sp = b.storagePath
+            if (!sp.isNullOrBlank()) {
+                val collection = if (b.type == "photo") "note_photos" else if (b.type == "file") "note_attachments" else null
+                if (collection != null) {
+                    try {
+                        api.deleteRecord(collection, sp)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
     }
 
     fun permanentlyDeleteNote(id: String) {
@@ -740,20 +794,7 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
                     if (hasQueuedOps("notes", id)) {
                         enqueue(deleteOp)
                     } else {
-                        note?.blocks?.forEach { b ->
-                            val sp = b.storagePath
-                            if (!sp.isNullOrBlank()) {
-                                val collection = if (b.type == "photo") "note_photos" else if (b.type == "file") "note_attachments" else null
-                                if (collection != null) {
-                                    try {
-                                        api.deleteRecord(collection, sp)
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (_: Throwable) {
-                                    }
-                                }
-                            }
-                        }
+                        deleteNoteMedia(note)
                         try {
                             api.deleteRecord("notes", id)
                         } catch (e: ApiException) {
@@ -772,8 +813,76 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun emptyTrash() {
+        val trashed = _state.value.trashedNotes
+        if (trashed.isEmpty()) return
+        val ids = trashed.mapTo(HashSet()) { it.id }
+        val next = _state.value.notes.filterNot { it.id in ids }
+        store.saveNotes(next)
+        _state.update {
+            it.copy(
+                notes = next,
+                activeNoteId = if (it.activeNoteId in ids) null else it.activeNoteId
+            )
+        }
+        val queued = mutableListOf<Note>()
+        val direct = mutableListOf<Note>()
+        trashed.forEach { note ->
+            saveDebouncer.cancel(note.id)
+            unsyncedEdits.remove(note.id)
+            if (hasQueuedOps("notes", note.id)) queued += note else direct += note
+        }
+        queued.forEach { note ->
+            enqueue(QueuedOp(UUID.randomUUID().toString(), "delete", "notes", note.id, "{}", null, Instant.now().toString()))
+        }
+        if (direct.isEmpty()) return
+        direct.forEach { deletesInFlight += it.id }
+        viewModelScope.launch {
+            saveMutex.withLock {
+                try {
+                    for (note in direct) {
+                        val deleteOp = QueuedOp(UUID.randomUUID().toString(), "delete", "notes", note.id, "{}", null, Instant.now().toString())
+                        try {
+                            if (hasQueuedOps("notes", note.id)) {
+                                enqueue(deleteOp)
+                            } else {
+                                deleteNoteMedia(note)
+                                try {
+                                    api.deleteRecord("notes", note.id)
+                                } catch (e: ApiException) {
+                                    if (e.statusCode != 404) throw e
+                                }
+                                markOnline()
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            handleWriteFailure(e, "Couldn't empty trash") { enqueue(deleteOp) }
+                        } finally {
+                            deletesInFlight -= note.id
+                        }
+                    }
+                } finally {
+                    direct.forEach { deletesInFlight -= it.id }
+                }
+            }
+        }
+    }
+
+    fun setPendingInsertionAnchor(noteId: String, anchor: InsertionAnchor) {
+        pendingInsertionAnchor = noteId to anchor
+    }
+
+    private fun consumeInsertionAnchor(noteId: String): InsertionAnchor? {
+        val current = pendingInsertionAnchor ?: return null
+        if (current.first != noteId) return null
+        pendingInsertionAnchor = null
+        return current.second
+    }
+
     fun uploadPhotoToNote(noteId: String, filename: String, mimeType: String, bytes: ByteArray) {
         val user = _state.value.user ?: return
+        val anchor = consumeInsertionAnchor(noteId)
         viewModelScope.launch {
             _state.update { it.copy(isSyncing = true) }
             try {
@@ -782,7 +891,8 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
                 val note = _state.value.notes.firstOrNull { it.id == noteId }
                 if (note != null) {
                     val block = NoteBlock(id = UUID.randomUUID().toString(), type = "photo", url = url, storagePath = storagePath, caption = "")
-                    updateNote(note.copy(blocks = note.blocks + block), debounce = false)
+                    val inserted = EditorBlocks.insertBlockAtCursor(note.blocks, anchor?.blockId, anchor?.cursorOffset, block)
+                    updateNote(note.copy(blocks = inserted.blocks), debounce = false)
                     _state.update { it.copy(bannerMessage = "Photo added") }
                 }
             } catch (e: CancellationException) {
@@ -797,6 +907,7 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
 
     fun uploadAttachmentToNote(noteId: String, filename: String, mimeType: String, bytes: ByteArray) {
         val user = _state.value.user ?: return
+        val anchor = consumeInsertionAnchor(noteId)
         viewModelScope.launch {
             _state.update { it.copy(isSyncing = true) }
             try {
@@ -813,7 +924,8 @@ class NoteFlowViewModel(application: Application) : AndroidViewModel(application
                         mimeType = mimeType,
                         size = size
                     )
-                    updateNote(note.copy(blocks = note.blocks + block), debounce = false)
+                    val inserted = EditorBlocks.insertBlockAtCursor(note.blocks, anchor?.blockId, anchor?.cursorOffset, block)
+                    updateNote(note.copy(blocks = inserted.blocks), debounce = false)
                     _state.update { it.copy(bannerMessage = "Attachment added") }
                 }
             } catch (e: CancellationException) {
